@@ -27,5 +27,8 @@ await copyFile("server/relay-guard.mjs",resolve(out,"relay-guard.mjs"));
 await copyFile("dist/js/public-research-data.js",resolve(out,"public-research-data.js"));
 const researchSource=(await readFile("server/public-research.mjs","utf8")).replace("../dist/js/public-research-data.js","./public-research-data.js");
 await writeFile(resolve(out,"public-research.mjs"),researchSource);
-await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json"));
+// Standalone/public repository builds do not contain a Site identity.
+// The Sites packaging helper separately validates the tracked deployment manifest.
+try { await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json")); }
+catch (error) { if(error.code!=="ENOENT")throw error; }
 console.log(`Embedded ${assetEntries.length} browser assets.`);
