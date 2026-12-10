@@ -1991,6 +1991,27 @@
     if(reopen && mode?.reopen){searchEl().blur();setSide(true);}
   }
   let searchSeq = 0;   // annule le rendu d'une recherche supplantée
+  function dismissTickerSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    searchSeq++; // Ignore responses that arrive after the picker closes.
+    const box=$("#results");
+    box.classList.add("hidden");
+    box.dataset.query="";
+    box.replaceChildren();
+  }
+  function openTickerChart(sym, name, cls) {
+    dismissTickerSearch();
+    searchEl().blur(); // Dismiss the phone's onscreen keyboard as well.
+    showValue(sym, name, cls);
+    if (!watchPhone.matches) {
+      const overlay = matchMedia("(max-width:900px)").matches;
+      if ((overlay || $("#side").dataset.floating === "true") && !state.sideCollapsed) setSide(false);
+      if (overlay && !state.toolsCollapsed) setToolsMenu(false);
+    }
+    document.dispatchEvent(new Event("tradeit:chart-selected"));
+  }
+
   // (recherche tapée pendant un fetch en cours : la réponse de la
   // requête antérieure arrive plus tard — on la jette)
   async function doSearch(q, box, chooseFirst=false) {
@@ -2070,9 +2091,8 @@
       // panneau focalisé — le choix A/B se fait dans la watchlist
       row.addEventListener("click", () => {
         if(watchAdd){add();return;}
-        showValue(sym, r.n, cls);
-        box.classList.add("hidden");
         setSearchText(sym);
+        openTickerChart(sym, r.n, cls);
       });
       box.appendChild(row);
     });
@@ -2106,7 +2126,7 @@
       searchTimer = setTimeout(() => doSearch(q, box), 300);
     });
     input.addEventListener("keydown", e => {
-      if (e.key === "Escape") { box.classList.add("hidden"); if(watchAdd)finishWatchAdd(true); input.blur(); }
+      if (e.key === "Escape") { dismissTickerSearch(); if(watchAdd)finishWatchAdd(true); input.blur(); }
       if (e.key === "Enter") {
         e.preventDefault();   // pas de <div>/<br> inséré dans le contenteditable
         const q=searchText();if(!q)return;
@@ -2121,8 +2141,9 @@
       document.execCommand("insertText", false, txt);
     });
     document.addEventListener("click", e => {
-      if (!box.contains(e.target) && e.target !== input && !e.target.closest?.("#wl-add, .watchlist-editor")) {
-        box.classList.add("hidden"); if(watchAdd)finishWatchAdd(false);
+      if (!box.contains(e.target) && e.target !== input && !e.target.closest?.("#wl-add, .watchlist-editor, #wl-row-menu")) {
+        if (!box.classList.contains("hidden") || searchTimer) dismissTickerSearch();
+        if(watchAdd)finishWatchAdd(false);
       }
     });
   }
@@ -2424,7 +2445,7 @@
       box.addEventListener("click", () => {
         // Un glisser qui vient de finir ne doit pas aussi charger le graphe.
         if (Date.now() - wlDragEndAt < 350) return;
-        showValue(w.id, w.name, w.cls);
+        openTickerChart(w.id, w.name, w.cls);
       });
       const pr = document.createElement("span");
       pr.className = "wl-price";
@@ -2614,7 +2635,7 @@
     external.append(document.createTextNode("Trade on TradingView"));
     const indicator=document.createElement("span");indicator.textContent="↗";indicator.setAttribute("aria-hidden","true");
     external.append(indicator);external.onclick=()=>dialog.close();content.append(external);
-    action("Open chart","▧",()=>{showValue(w.id,w.name,w.cls);if(watchPhone.matches)setSide(false);});
+    action("Open chart","▧",()=>openTickerChart(w.id,w.name,w.cls));
     action("Open symbol details","▥",()=>{
       showValue(w.id,w.name,w.cls);
       if($("#wl-info").classList.contains("collapsed"))$("#wi-collapse").click();

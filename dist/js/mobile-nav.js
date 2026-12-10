@@ -30,6 +30,7 @@ tools.addEventListener('click',e=>{
  if(!mq.matches||!shown(tools)||floating(tools)||!btn||!tools.contains(btn)||!btn.classList.contains('on'))return;
  go('chart');
 });
+d.addEventListener("tradeit:chart-selected",()=>{if(mq.matches)go("chart");});
 more.onclick=()=>menu(!actions.classList.contains('mobile-open'));scrim.onclick=()=>{for(const [el,toggle] of Object.values(panels))if(shown(el)&&!floating(el))toggle.click();sync()};
 d.addEventListener('pointerdown',e=>{if(!actions.contains(e.target)&&!more.contains(e.target))menu(false)});
 d.addEventListener('keydown',e=>{if(e.key==='Escape'&&mq.matches&&!d.querySelector('dialog[open]'))go('chart')});
