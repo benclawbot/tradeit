@@ -13,11 +13,12 @@
 <link rel="manifest" href="./app.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/styles.css">
-<link rel="stylesheet" href="./css/mobile.css?build=panel10">
+<link rel="stylesheet" href="css/styles.css?build=flags13">
+<link rel="stylesheet" href="./css/mobile.css?build=flags13">
 <link rel="stylesheet" href="css/drawing-guide.css?build=draw11">
 <link rel="stylesheet" href="css/watchlist-editor.css?build=watch7">
 <link rel="stylesheet" href="css/watchlist-import-ui.css?build=lists8">
+<link rel="stylesheet" href="css/watchlist-actions.css?build=flags13">
 </head>
 <body>
 
@@ -147,12 +148,14 @@
     <button id="wl-import" type="button">Import lists</button>
     <button id="wl-delete" type="button" class="wl-delete-button" aria-label="Delete list">Delete list</button>
   </div>
-  <div class="side-cols" id="side-cols" title="Click to sort — ↕: manual order (drag rows)">
+  <div class="side-cols" id="side-cols" title="Click to sort. Hold and drag a row to put it where you want.">
     <button data-sort="code" class="active">Symbol <i>↑</i></button>
     <button data-sort="price">Price <i></i></button>
     <button data-sort="chg">CHG <i></i></button>
-    <button data-sort="manual" title="Manual order — drag rows">↕ <i></i></button>
+    <button data-sort="manual" title="Manual order. Hold and drag a symbol to move it.">↕ <i></i></button>
   </div>
+  <div id="wl-flag-filters" class="wl-flag-filters" role="group" aria-label="Filter watchlist by color" hidden></div>
+  <span id="wl-filter-status" class="wl-visually-hidden" aria-live="polite"></span>
   <ul id="wl-list"></ul>
   <div id="wl-info" class="wl-info">
     <div id="wl-info-resize" class="wl-info-resize" title="Drag to resize symbol info"></div>
@@ -223,14 +226,28 @@
 <script src="js/drawings.js?build=draw11"></script>
 <script src="js/chart-pinch.js"></script>
 <script src="js/chart-auto-axis.js"></script>
-<script src="js/watchlist-model.js?build=lists8"></script>
+<dialog id="wl-row-menu" class="wl-row-menu" aria-labelledby="wl-row-menu-caption">
+  <header><h2 id="wl-row-menu-caption"></h2><button id="wl-row-menu-close" type="button" aria-label="Close symbol actions">×</button></header>
+  <div id="wl-row-menu-items"></div>
+</dialog>
+<dialog id="wl-new-section" class="wl-section-prompt" aria-labelledby="wl-new-section-title">
+  <form>
+    <h2 id="wl-new-section-title">Add section above</h2>
+    <p id="wl-new-section-around"></p>
+    <label>Section name <input id="wl-new-section-name" type="text" maxlength="48" required autocomplete="off"></label>
+    <p id="wl-new-section-feedback" role="status"></p>
+    <div><button id="wl-new-section-cancel" type="button">Cancel</button><button type="submit">Create section</button></div>
+  </form>
+</dialog>
+<script src="js/watchlist-alerts.js?build=flags13"></script>
+<script src="js/watchlist-model.js?build=flags13"></script>
 <script src="js/watchlist-store.js?build=lists8"></script>
 <script src="js/watchlist-import-parser.js?build=lists8"></script>
 <script src="js/watchlist-import-ui.js?build=lists8"></script>
 <script src="js/watchlist-editor.js?build=watch7"></script>
 <script src="js/floating-panels.js?build=panel10"></script>
-<script src="js/app.js?build=draw11"></script>
-<script src="js/symbol-info.js?build=feeds6"></script>
+<script src="js/app.js?build=flags13"></script>
+<script src="js/symbol-info.js?build=flags13"></script>
 <script src="./js/mobile-nav.js?build=panel10"></script>
 </body>
 </html>

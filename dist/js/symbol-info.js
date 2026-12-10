@@ -44,7 +44,9 @@
   try {
     const h = parseInt(localStorage.getItem(H_KEY), 10);
     if (h >= 80) applyHeight(h, false);
-    setOpen(localStorage.getItem(OPEN_KEY) !== "0", false);
+    const savedOpen=localStorage.getItem(OPEN_KEY);
+    const compact=matchMedia("(max-width:760px), (max-width:950px) and (max-height:500px) and (pointer:coarse)").matches;
+    setOpen(savedOpen==null?!compact:savedOpen!=="0",false);
   } catch (e) { setOpen(true, false); }
 
   collapseBtn.addEventListener("click", () => {

@@ -1,1 +1,0 @@
-{"name":"tradeit-sites","private":true,"type":"module","scripts":{"build":"node server/build.mjs","test":"node --test checks/*.test.mjs"}}

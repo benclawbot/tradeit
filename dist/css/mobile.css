@@ -103,7 +103,6 @@ body{height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) e
 .wl-empty,.wl-search-tip{margin:0;padding:12px;color:var(--dim);font:13px/1.4 system-ui}
 @media(max-width:760px),(max-width:950px) and (max-height:500px) and (pointer:coarse){
   .wl-organize-bar button,.wl-group-heading button{min-height:44px;font-size:14px}
-  #wl-list .wl-row.manual{touch-action:pan-y}
 }
 
 .wl-picker{flex:1 1 0;min-width:0;max-width:100%;margin:0 5px;padding:4px 8px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg);color:var(--text);font:600 12px system-ui;cursor:pointer;text-overflow:ellipsis}

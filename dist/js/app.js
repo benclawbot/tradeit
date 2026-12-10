@@ -1966,8 +1966,8 @@
   let searchTimer = null;
   let watchAdd = null;
   const watchPhone = matchMedia("(max-width:760px), (max-width:950px) and (max-height:500px) and (pointer:coarse)");
-  function beginWatchAdd() {
-    watchAdd={list:state.wlActive,reopen:watchPhone.matches&&!state.sideCollapsed};
+  function beginWatchAdd(after=null) {
+    watchAdd={after:typeof after==="string"?after:null,list:state.wlActive,reopen:watchPhone.matches&&!state.sideCollapsed};
     if(watchAdd.reopen)setSide(false);
     setSearchText("");
     searchEl().setAttribute("data-placeholder","Add ticker to "+state.watchNames[watchAdd.list]+"…");
@@ -2053,7 +2053,7 @@
       wl.setAttribute("aria-label",wl.title);
       const add = () => {
         const mode=watchAdd;
-        addToWatchlist({id:sym,name:r.n,cls},mode?.list);
+        addToWatchlist({id:sym,name:r.n,cls},mode?.list,mode?.after);
         if(mode){setSearchText("");finishWatchAdd(true);}
         box.classList.add("hidden");
       };
@@ -2160,7 +2160,10 @@
     if (!stocks.length && !crypto.length) return;
     try {
       const j = await TD.loadQuotes(stocks, crypto);
-      if (j && j.ok && j.quotes) state.quotes = j.quotes;
+      if (j && j.ok && j.quotes) {
+        state.quotes = j.quotes;
+        window.TradeItWatchlistAlerts?.check(j.quotes);
+      }
       renderWatchlist();
     } catch (e) { /* cotations indisponibles — la liste reste affichée */ }
   }
@@ -2188,74 +2191,164 @@
     });
   }
 
-  // Tri manuel : glisser la ligne elle-même (maintenir le bouton, ou movement
-  // immédiat > 6 px) au lieu d'une poignée dédiée.
+  // A single gesture owns the current rows until it ends. Quote refreshes
+  // must not replace the pressed row while a finger or mouse is holding it.
   let wlDrag = null, wlDragEndAt = 0;
-  function clearDropMarks(ul) {
-    ul.querySelectorAll(".wl-row").forEach(r =>
-      r.classList.remove("drop-before", "drop-after"));
-  }
-  function dropTargetAt(x, y, id, ul) {
-    const el = document.elementFromPoint(x, y);
-    const row = el && el.closest(".wl-row");
-    if (!row || !ul.contains(row) || row.dataset.id === id) return null;
-    const r = row.getBoundingClientRect();
-    return { id: row.dataset.id, after: y >= r.top + r.height / 2, row };
-  }
-  function setupManualRowDrag(li, ul, id) {
-    li.tabIndex = 0;
-    li.addEventListener("keydown", e => {
-      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      if (e.target.closest(".wl-btn")) return;
-      e.preventDefault();
-      moveWatchlist(id, e.key === "ArrowUp" ? -1 : 1);
-    });
-    li.addEventListener("pointerdown", e => {
-      if (e.pointerType === "touch" || e.button !== 0 || e.target.closest(".wl-btn")) return;
-      const x0 = e.clientX, y0 = e.clientY;
-      let timer = setTimeout(start, 200);
-      function start() {
-        if (timer === null) return;
-        timer = null;
-        wlDrag = { id };
-        li.classList.add("dragging");
-        try { li.setPointerCapture(e.pointerId); } catch (err) {}
+  function setupWatchlistDrag(ul) {
+    const rowOf = target => {
+      const row = target?.closest?.(".wl-row");
+      return row && row.parentElement === ul ? row : null;
+    };
+    const point = (e, d) => d.kind === "touch"
+      ? Array.from(e.changedTouches).find(t => t.identifier === d.pointer)
+      : e.pointerId === d.pointer ? e : null;
+    function mark(d, target) {
+      d.target?.row.classList.remove("drop-before", "drop-after");
+      d.target = target;
+      if (target) target.row.classList.add(target.after ? "drop-after" : "drop-before");
+    }
+    function targetAt(d) {
+      const b = ul.getBoundingClientRect();
+      if (d.x < b.left || d.x >= b.right || d.y < b.top || d.y >= b.bottom) return null;
+      const row = rowOf(document.elementFromPoint(d.x, d.y));
+      if (!row || row === d.row) return null;
+      const r = row.getBoundingClientRect();
+      return { row, after: d.y >= r.top + r.height / 2 };
+    }
+    function frame(d) {
+      if (wlDrag !== d || !d.active) return;
+      const b = ul.getBoundingClientRect();
+      if (!b.width || !b.height) { finish(false); return; }
+      if (d.moved && d.x >= b.left && d.x < b.right && d.y >= b.top && d.y < b.bottom) {
+        const edge = Math.min(35, b.height / 3);
+        const step = d.y < b.top + edge ? -Math.ceil((b.top + edge - d.y) / 4)
+          : d.y > b.bottom - edge ? Math.ceil((d.y - b.bottom + edge) / 4) : 0;
+        if (step) ul.scrollTop += step;
       }
-      const onMove = ev => {
-        if (!wlDrag) {
-          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) {
-            clearTimeout(timer);
-            start();
-          }
-          return;
-        }
-        ev.preventDefault();
-        clearDropMarks(ul);
-        const t = dropTargetAt(ev.clientX, ev.clientY, id, ul);
-        if (t) t.row.classList.add(t.after ? "drop-after" : "drop-before");
-      };
-      const finish = ev => {
-        clearTimeout(timer);
-        if (wlDrag) {
-          wlDragEndAt = Date.now();
-          clearDropMarks(ul);
-          const t = dropTargetAt(ev.clientX, ev.clientY, id, ul);
-          if (t) reorderWatchlist(id, t.id, t.after);
-        }
-        wlDrag = null;
-        li.classList.remove("dragging");
-        try { li.releasePointerCapture(e.pointerId); } catch (err) {}
-        li.removeEventListener("pointermove", onMove);
-        li.removeEventListener("pointerup", finish);
-        li.removeEventListener("pointercancel", finish);
-      };
-      li.addEventListener("pointermove", onMove);
-      li.addEventListener("pointerup", finish);
-      li.addEventListener("pointercancel", finish);
+      const target = d.moved ? targetAt(d) : null;
+      if (target?.row !== d.target?.row || target?.after !== d.target?.after) mark(d, target);
+      d.frame = requestAnimationFrame(() => frame(d));
+    }
+    function activate(d) {
+      if (wlDrag !== d || d.active) return;
+      clearTimeout(d.timer);
+      d.active = true;
+      d.row.classList.add("dragging");
+      ul.classList.add("reordering");
+      if (d.kind === "mouse") window.getSelection()?.removeAllRanges();
+      d.frame = requestAnimationFrame(() => frame(d));
+    }
+    function finish(drop) {
+      const d = wlDrag;
+      if (!d) return;
+      clearTimeout(d.timer);
+      cancelAnimationFrame(d.frame);
+      const same = d.list === state.watchlist && d.sort === state.sideSort;
+      const t = drop && d.active && same && d.moved ? targetAt(d) : null;
+      const showMenu = drop && d.active && same && !d.moved;
+      wlDrag = null;
+      if (d.active) {
+        wlDragEndAt = Date.now();
+        mark(d, null);
+        d.row.classList.remove("dragging");
+        ul.classList.remove("reordering");
+      }
+      if (t) reorderWatchlist(d.row.dataset.id, t.row.dataset.id, t.after, d.order);
+      else {
+        if (d.deferred) renderWatchlist(d.reveal);
+        if (showMenu) showWatchRowMenu(d.row.dataset.id);
+      }
+    }
+    function begin(target, p, kind, pointer) {
+      if (wlDrag || target.closest(".wl-btn, button, a, input, select")) return;
+      const row = rowOf(target);
+      if (!row) return;
+      const d = wlDrag = { row, kind, pointer, list: state.watchlist, sort: state.sideSort,
+        x: p.clientX, y: p.clientY, x0: p.clientX, y0: p.clientY, order: displayedWatchOrder() };
+      d.timer = setTimeout(() => activate(d), kind === "touch" ? 320 : 180);
+    }
+    function move(e, kind) {
+      const d = wlDrag;
+      if (!d || d.kind !== kind) return;
+      const p = point(e, d);
+      if (!p) return;
+      d.x = p.clientX; d.y = p.clientY;
+      if (!d.active && Math.hypot(d.x - d.x0, d.y - d.y0) > 8) {
+        if (kind === "touch") { finish(false); return; } // normal swipe scroll
+        activate(d);
+      }
+      if (d.active && Math.hypot(d.x - d.x0, d.y - d.y0) > 8) d.moved = true;
+      if (d.active && e.cancelable) e.preventDefault();
+    }
+    function end(e, kind, drop) {
+      const d = wlDrag;
+      if (!d || d.kind !== kind) return;
+      const p = point(e, d);
+      if (!p) return;
+      if (d.active && e.cancelable) e.preventDefault();
+      d.x = p.clientX; d.y = p.clientY;
+      finish(drop);
+    }
+    ul.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "touch" && e.button === 0 && e.isPrimary) begin(e.target, e, "mouse", e.pointerId);
     });
+    window.addEventListener("pointermove", e => move(e, "mouse"));
+    window.addEventListener("pointerup", e => end(e, "mouse", true));
+    window.addEventListener("pointercancel", e => end(e, "mouse", false));
+    ul.addEventListener("touchstart", e => {
+      if (e.touches.length > 1) { if (wlDrag?.kind === "touch") finish(false); return; }
+      const t = e.changedTouches[0]; if (t) begin(e.target, t, "touch", t.identifier);
+    }, { passive: true });
+    ul.addEventListener("touchmove", e => move(e, "touch"), { passive: false });
+    ul.addEventListener("touchend", e => end(e, "touch", true), { passive: false });
+    ul.addEventListener("touchcancel", e => end(e, "touch", false));
+    ul.addEventListener("contextmenu", e => {
+      const row=rowOf(e.target);
+      if (!row || e.target.closest("button,a")) return;
+      e.preventDefault();
+      if (!wlDrag && Date.now() - wlDragEndAt >= 350) showWatchRowMenu(row.dataset.id);
+    });
+    window.addEventListener("blur", () => finish(false));
+    window.addEventListener("keydown", e => { if (e.key === "Escape" && wlDrag) finish(false); });
   }
 
+  let wlFlagFilter = "";
+  function initWatchFlagFilters() {
+    const bar=$("#wl-flag-filters");
+    const choices=[["","All"], ...watchModel().FLAG_COLORS.map(color=>[color,color.charAt(0).toUpperCase()+color.slice(1)])];
+    for (const [color,title] of choices) {
+      const b=document.createElement("button");
+      b.type="button"; b.dataset.filter=color;
+      if(color){b.dataset.flag=color;b.setAttribute("aria-label",title+" flags");}
+      else b.textContent=title;
+      b.onclick=()=>{
+        if(wlFlagFilter===color&&!color)return;
+        wlFlagFilter=wlFlagFilter===color?"":color;
+        renderWatchlist();
+        $("#wl-list").scrollTop=0;
+      };
+      bar.append(b);
+    }
+  }
+  function showWatchFlagFilters(meta) {
+    const bar=$("#wl-flag-filters");
+    const counts=watchModel().flagCounts(state.watchlist,meta);
+    if(wlFlagFilter&&!counts[wlFlagFilter])wlFlagFilter="";
+    bar.hidden=!Object.keys(counts).length;
+    for(const b of bar.querySelectorAll("button")){
+      const color=b.dataset.filter;
+      b.hidden=Boolean(color&&!counts[color]);
+      b.setAttribute("aria-pressed",String(color===wlFlagFilter));
+      if(color&&counts[color])b.title=b.getAttribute("aria-label")+" ("+counts[color]+")";
+    }
+    $("#wl-filter-status").textContent=wlFlagFilter ? counts[wlFlagFilter]+" symbols with "+wlFlagFilter+" flags" : "";
+  }
   function renderWatchlist(revealActive) {
+    if (wlDrag && wlDrag.list === state.watchlist && wlDrag.sort === state.sideSort) {
+      wlDrag.deferred = true;
+      wlDrag.reveal ||= revealActive;
+      return;
+    }
     syncWatchlistSelector();
     document.querySelectorAll("#side-cols button").forEach(b => {
       const on = b.dataset.sort === state.sideSort.key;
@@ -2265,18 +2358,18 @@
     });
     const ul = $("#wl-list");
     ul.innerHTML = "";
-    const manual = state.sideSort.key === "manual";
     // Symbole du panneau focalisé + symboles visibles dans les autres panneaux.
     const focusSym = state.panes[TDRAW.getFocus()] && state.panes[TDRAW.getFocus()].sym;
     const shownIds = new Set(paneIds().map(id => state.panes[id] && state.panes[id].sym)
       .filter(Boolean));
     const meta=watchMeta();
-    const groups=watchModel().groups(state.watchlist,meta);
+    showWatchFlagFilters(meta);
+    const groups=watchModel().groups(state.watchlist,meta,wlFlagFilter);
     const sectioned=meta.sections.length>0;
     const renderTicker=(w,groupId) => {
       const q = state.quotes[w.id] || null;
       const li = document.createElement("li");
-      li.className = "wl-row" + (manual ? " manual" : "")
+      li.className = "wl-row"
         + (w.id === focusSym ? " active" : "")
         + (shownIds.has(w.id) && w.id !== focusSym ? " shown" : "");
       li.dataset.id = w.id; li.dataset.group = groupId;
@@ -2285,9 +2378,17 @@
                                 " · crypto (Binance)") :
          w.cls === "index" ? " · indice (Yahoo)" :
           w.cls === "forex" ? " · devise (Yahoo)" : " · Yahoo")
-        + " — clic sur le nom : afficher le graphique" +
-        (manual ? " · maintenir la ligne pour la déplacer (↑/↓ au clavier)" : "");
-      if (manual) setupManualRowDrag(li, ul, w.id);
+        + " · Hold and release for actions, or hold and drag to reorder";
+      const flag=meta.flags?.[w.id];
+      if (flag) li.dataset.flag=flag;
+      li.tabIndex = 0;
+      li.addEventListener("keydown", e => {
+        if (e.target !== li) return;
+        if (e.key==="ContextMenu" || e.shiftKey&&e.key==="F10") {e.preventDefault();showWatchRowMenu(w.id);return;}
+        if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        moveWatchlist(w.id, e.key === "ArrowUp" ? -1 : 1);
+      });
       const box = document.createElement("div");
       box.className = "wl-symbox";
       box.title = "Show chart";
@@ -2297,7 +2398,15 @@
       const n = document.createElement("span");
       n.className = "wl-name";
       n.textContent = w.name || "";
-      box.appendChild(s); box.appendChild(n);
+      if (flag) {
+        const mark=document.createElement("span");
+        mark.className="wl-flag-marker";
+        mark.setAttribute("role","img");
+        mark.setAttribute("aria-label",flag+" flag");
+        mark.title=flag.charAt(0).toUpperCase()+flag.slice(1)+" flag";
+        box.append(mark);
+      }
+      box.append(s,n);
       box.addEventListener("click", () => {
         // Un glisser qui vient de finir ne doit pas aussi charger le graphe.
         if (Date.now() - wlDragEndAt < 350) return;
@@ -2321,16 +2430,20 @@
       acts.className = "wl-acts";
       const x = document.createElement("button");
       x.className = "wl-btn";
-      x.textContent = "✕";
-      x.title = "Remove "+w.id;
+      x.type = "button";
+      x.className += " wl-row-options";
+      x.textContent = "⋯";
+      x.title = "Actions for "+w.id;
       x.setAttribute("aria-label",x.title);
-      x.addEventListener("click", () => removeWatchTicker(state.wlActive,w.id));
+      x.setAttribute("aria-haspopup","dialog");
+      x.addEventListener("click", () => showWatchRowMenu(w.id));
       acts.appendChild(x);
       li.appendChild(box); li.appendChild(pr); li.appendChild(change);
       li.appendChild(acts);
       ul.appendChild(li);
     };
     for (const g of groups) {
+      if(wlFlagFilter&&!g.tickers.length)continue;
       if(sectioned && (g.id || g.tickers.length)){
         const li=document.createElement("li"), btn=document.createElement("button"), label=document.createElement("span"), count=document.createElement("small"), chev=document.createElement("span");
         li.className="wl-group-heading"; li.dataset.section=g.id;
@@ -2380,22 +2493,130 @@
     state.sideSort={key:"manual",dir:1};
     try{localStorage.setItem("tradeit.sideSort",JSON.stringify(state.sideSort));}catch{}
   }
-  function moveWatchlist(id,delta){
-    const idx=state.wlActive;
-    storeTickers(idx,watchModel().moveTicker(state.watchlists[idx],watchMeta(idx),id,delta));
+  function displayedWatchOrder() {
+    if (state.sideSort.key === "manual") return state.watchlist;
+    return watchModel().groups(state.watchlist, watchMeta()).flatMap(g => sortWatchlist(g.tickers));
+  }
+  function moveWatchlist(id, delta) {
+    const idx = state.wlActive, before = displayedWatchOrder();
+    const meta=watchMeta(idx);
+    const arr = watchModel().moveTicker(before, meta, id, delta, wlFlagFilter);
+    if (arr.every((w,i) => w === before[i])) return;
+    useManualOrder();
+    storeTickers(idx, arr);
     watchCommit();
     [...document.querySelectorAll("#wl-list .wl-row")].find(row=>row.dataset.id===id)?.focus({preventScroll:true});
   }
-  function reorderWatchlist(srcId,dstId,after){
-    if(!srcId||!dstId||srcId===dstId)return;
-    const idx=state.wlActive,arr=state.watchlist.slice(),i=arr.findIndex(e=>e.id===srcId);
-    if(i<0||!arr.some(e=>e.id===dstId))return;
-    const [item]=arr.splice(i,1),j=arr.findIndex(e=>e.id===dstId);
-    arr.splice(j+(after?1:0),0,item);
-    const meta=watchMeta(idx);
-    state.watchMeta[idx]=watchModel().assign(meta,srcId,meta.byTicker[dstId]||"");
-    storeTickers(idx,arr);watchCommit();
+  function reorderWatchlist(srcId, dstId, after, before) {
+    const idx = state.wlActive, meta = watchMeta(idx);
+    const next = watchModel().placeTicker(before, meta, srcId, dstId, after);
+    if (!next) { renderWatchlist(); return; }
+    useManualOrder();
+    state.watchMeta[idx] = next.meta;
+    storeTickers(idx, next.tickers);
+    watchCommit();
   }
+  function watchTradeUrl(w) {
+    const url = new URL("https://www.tradingview.com/chart/");
+    const pair = w.id.replace(/[=]X$/,"");
+    const code = w.cls === "forex" ? "FX_IDC:" + pair : w.cls === "crypto"
+      ? (TD.isBitstamp(w.id) ? "BITSTAMP:" : "BINANCE:") + w.id.replace(/[-/]/g,"")
+      : window.TradeItStockWidget?.symbol(w.id);
+    if (code) url.searchParams.set("symbol",code);
+    return url.href;
+  }
+  function closeWithBackdrop(dialog) {
+    let outside = false;
+    dialog.addEventListener("pointerdown",e=>{outside=e.target===dialog;});
+    dialog.addEventListener("click",e=>{if(outside&&e.target===dialog)dialog.close();outside=false;});
+  }
+  function openWatchSection(id) {
+    const prompt = $("#wl-new-section"), input = $("#wl-new-section-name");
+    const note = $("#wl-new-section-feedback"), idx = state.wlActive;
+    input.value = ""; note.textContent = "";
+    $("#wl-new-section-around").textContent = "The new section starts with " + id + ".";
+    const form = prompt.querySelector("form");
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (state.wlActive !== idx || !state.watchlist.some(w=>w.id===id)) {
+        prompt.close(); return;
+      }
+      const before = displayedWatchOrder();
+      const next = watchModel().sectionAbove(before, watchMeta(idx), id, input.value);
+      if (!next) {note.textContent="Choose a unique section name (up to "+watchModel().MAX_NAME+" characters).";return;}
+      useManualOrder();
+      storeTickers(idx,before);
+      state.watchMeta[idx]=next;
+      prompt.close();
+      watchCommit();
+    };
+    prompt.showModal();
+    input.focus();
+  }
+  function showWatchRowMenu(id) {
+    const idx = state.wlActive, w = state.watchlist.find(w=>w.id===id);
+    const dialog = $("#wl-row-menu"), anchor = [...$("#wl-list").children].find(r=>r.dataset.id===id);
+    if (!w || !anchor || dialog.open || document.querySelector("dialog[open]")) return;
+    const content = $("#wl-row-menu-items"), caption = $("#wl-row-menu-caption");
+    caption.textContent = id; content.replaceChildren();
+    const action = (label, icon, run, opts={}) => {
+      const b = document.createElement("button"), glyph = document.createElement("span");
+      b.type="button"; b.className="wl-menu-action"+(opts.danger?" danger":""); b.disabled=!!opts.disabled;
+      glyph.textContent=icon; glyph.setAttribute("aria-hidden","true");
+      b.append(document.createTextNode(label),glyph);
+      b.onclick=()=>{dialog.close();if(state.wlActive===idx&&state.watchlist.some(row=>row.id===id))run();};
+      content.append(b); return b;
+    };
+    const group = watchModel().groups(displayedWatchOrder(),watchMeta(idx),wlFlagFilter).find(g=>g.tickers.some(t=>t.id===id));
+    const pos = group.tickers.findIndex(t=>t.id===id);
+    action("Add section above","⊟",()=>openWatchSection(id));
+    action("Add symbol below","⊞",()=>beginWatchAdd(id));
+    action("Move up","↑",()=>moveWatchlist(id,-1),{disabled:pos===0});
+    action("Move down","↓",()=>moveWatchlist(id,1),{disabled:pos===group.tickers.length-1});
+    const flags = document.createElement("div");
+    flags.className = "wl-menu-flags";
+    flags.setAttribute("role","group"); flags.setAttribute("aria-label","Color flag");
+    const current = watchMeta(idx).flags?.[id];
+    for (const f of watchModel().FLAG_COLORS) {
+      const b = document.createElement("button");
+      b.type="button";b.dataset.flag=f;b.title=f.charAt(0).toUpperCase()+f.slice(1);
+      b.setAttribute("aria-label",b.title+" flag");b.setAttribute("aria-pressed",String(current===f));
+      b.onclick=()=>{
+        dialog.close();
+        if (state.wlActive!==idx || !state.watchlist.some(row=>row.id===id)) return;
+        state.watchMeta[idx]=watchModel().flag(watchMeta(idx),id,current===f?"":f);watchCommit();
+      };
+      flags.append(b);
+    }
+    content.append(flags);
+    const sep = () => content.append(document.createElement("hr"));
+    sep();
+    action("Add or edit price alert","◷",()=>window.TradeItWatchlistAlerts.open(id,state.quotes[id]?.p));
+    const external = document.createElement("a");
+    external.className="wl-menu-action";external.href=watchTradeUrl(w);
+    external.target="_blank";external.rel="noopener noreferrer";
+    external.append(document.createTextNode("Trade on TradingView"));
+    const indicator=document.createElement("span");indicator.textContent="↗";indicator.setAttribute("aria-hidden","true");
+    external.append(indicator);external.onclick=()=>dialog.close();content.append(external);
+    action("Open chart","▧",()=>{showValue(w.id,w.name,w.cls);if(watchPhone.matches)setSide(false);});
+    action("Open symbol details","▥",()=>{
+      showValue(w.id,w.name,w.cls);
+      if($("#wl-info").classList.contains("collapsed"))$("#wi-collapse").click();
+      window.TDINFO?.update();
+    });
+    sep();
+    action("Remove from watchlist","×",()=>removeWatchTicker(idx,id),{danger:true});
+    const rect = anchor.getBoundingClientRect();
+    dialog.showModal();
+    const width = dialog.offsetWidth, height = dialog.offsetHeight;
+    const x = Math.max(8,Math.min(innerWidth-width-8,rect.right-width));
+    const below = rect.bottom + 5;
+    const y = below+height<innerHeight-8 ? below : rect.top-height-5>=8
+      ? rect.top-height-5 : Math.max(8,Math.min(innerHeight-height-8,rect.top+8));
+    dialog.style.left=x+"px";dialog.style.top=y+"px";
+    $("#wl-row-menu-close").focus({preventScroll:true});
+  }
+
   function openWatchlistEditor(){
     const idx=state.wlActive,model=watchModel();
     const snap=()=>({symbols:state.watchlists[idx],...watchMeta(idx)});
@@ -2499,12 +2720,14 @@
   }
   function setWatchlist(idx) {
     if (!Number.isInteger(idx)||idx<0||idx>=state.watchlists.length) return;
+    wlFlagFilter="";
     state.wlActive=idx;state.watchlist=state.watchlists[idx];
     renderWatchlist(true);void saveWatchlistNow();refreshQuotes();
   }
   async function applyWatchCollection(next){
     if(wlTimer){clearTimeout(wlTimer);wlTimer=null;}
     await persistWatchCollection(next);
+    wlFlagFilter="";
     mountWatchCollection(next);renderWatchlist(true);refreshQuotes();
   }
   function openWatchImport(){
@@ -2539,6 +2762,12 @@
   }
 
   function initWatchlist() {
+    initWatchFlagFilters();
+    setupWatchlistDrag($("#wl-list"));
+    closeWithBackdrop($("#wl-row-menu"));
+    closeWithBackdrop($("#wl-new-section"));
+    $("#wl-row-menu-close").onclick=()=>$("#wl-row-menu").close();
+    $("#wl-new-section-cancel").onclick=()=>$("#wl-new-section").close();
     initSideResize();
     $("#wl-add").addEventListener("click",beginWatchAdd);
     $("#wl-edit").addEventListener("click",openWatchlistEditor);
@@ -2565,12 +2794,25 @@
     });
   }
 
-  function addToWatchlist(w,idx=state.wlActive) {
+  function addToWatchlist(w,idx=state.wlActive,after=null) {
     const list=state.watchlists[idx];
     if(!list || !w.id)return;
     if(list.some(e=>e.id===w.id)){msg(w.id+" is already in "+state.watchNames[idx]+".");return;}
-    list.push({id:w.id,name:(w.name||"").slice(0,80),cls:w.cls||"stock"});
-    state.foldedGroups[idx].delete("");
+    const entry={id:w.id,name:(w.name||"").slice(0,80),cls:w.cls||"stock"};
+    const meta=watchMeta(idx);
+    if (after && idx===state.wlActive && list.some(t=>t.id===after)) {
+      const ordered=displayedWatchOrder().slice();
+      ordered.splice(ordered.findIndex(t=>t.id===after)+1,0,entry);
+      const section=meta.byTicker[after] || "";
+      state.watchMeta[idx]=watchModel().assign(meta,w.id,section);
+      state.foldedGroups[idx].delete(section);
+      wlFlagFilter="";
+      useManualOrder();
+      storeTickers(idx,ordered);
+    } else {
+      list.push(entry);
+      state.foldedGroups[idx].delete("");
+    }
     watchCommit(true);
     msg(w.id+" added to "+state.watchNames[idx]+".");
   }

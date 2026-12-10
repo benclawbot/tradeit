@@ -31,7 +31,10 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 
 1. Open **Watchlist → Import lists**. Select one or more [TradingView TXT exports](https://www.tradingview.com/support/solutions/43000487233-how-to-import-or-export-a-watchlist/) or ticker-only CSV files.
 2. Review the ticker, duplicate and skipped counts. Pick which list should open, then confirm. Each valid file becomes a separate list; existing lists are not replaced.
-3. Use **Edit watchlist** to move tickers, reorder sections or remove a symbol. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
+3. Hold a ticker row and drag it to reorder it. Hold and release on the same row (or right-click it on a computer) to insert a section above, add a ticker below, move the row, flag it, open its chart or details, or remove it.
+4. Choose a flag in that row menu, then tap its color above the list to show only matching tickers. Tap **All** to clear the filter. You can set a one-shot price alert from the same menu; it only checks quotes TradeIt receives while the app is open. The TradingView link opens an external chart; TradeIt cannot place orders.
+
+Use **Edit watchlist** for managing whole sections. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
 
 ## Install and storage
 
