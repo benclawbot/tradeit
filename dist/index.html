@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="version" content="1.1">
+<title>TradeIt — Market charts</title>
+<meta name="theme-color" content="#131722">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TradeIt">
+<link rel="manifest" href="./app.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="./css/mobile.css?build=panel10">
+<link rel="stylesheet" href="css/watchlist-editor.css?build=watch7">
+<link rel="stylesheet" href="css/watchlist-import-ui.css?build=lists8">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">TRADE <span>IT</span><small>market workspace</small></div>
+  <div class="searchbox">
+    <div id="search" class="search-input" contenteditable="true" role="textbox"
+         aria-label="Search a symbol" spellcheck="false"
+         data-placeholder="Search a symbol: AAPL, VOO, MC.PA, BTC…"></div>
+    <div id="results" class="results hidden"></div>
+  </div>
+  <button id="pwa-install" class="install-chip" type="button">Install</button>
+  <button class="mobile-only mobile-more" id="mob-more" aria-label="More chart actions" aria-controls="chart-actions" aria-expanded="false" type="button">•••</button>
+  <div class="top-actions" id="chart-actions">
+    <button type="button" id="btn-view" class="vbtn" title="Show 2 charts">+</button>
+    <button type="button" id="btn-sync" class="tbtn" title="Same symbol on both charts — sync crosshairs">⧉</button>
+    <button id="btn-tools" class="tbtn" title="Drawing tools — collapse / expand panel">✎</button>
+    <button id="btn-wl" class="tbtn" title="Bookmarks — collapse / expand panel">★</button>
+    <button id="btn-data-settings" class="tbtn" type="button" aria-label="Data settings" title="Data settings">⚙</button>
+    <button id="btn-refresh" class="tbtn" title="Refresh both charts">⟳</button>
+    <label class="auto" title="Auto refresh every 15 minutes">
+      <input type="checkbox" id="chk-auto"> auto 15 min
+    </label>
+  </div>
+</header>
+
+<div class="content">
+<aside id="toolsmenu" class="toolsmenu" title="Drawing tools — width, color">
+  <div id="tools-resize" class="tools-resize" title="Drag to resize panel"></div>
+  <div class="tm-head">
+    <span class="tm-title">TOOLS</span>
+    <button id="tm-collapse" title="Collapse / expand panel">«</button>
+  </div>
+  <div id="tm-body" class="tm-body"></div>
+  <div id="tm-foot" class="tm-foot"></div>
+</aside>
+<main class="panes">
+  <section class="pane" id="paneA">
+    <div class="pane-head">
+      <button class="sym-btn" id="symA" title="Change symbol (search above)">—</button>
+      <span class="sym-name" id="nameA"></span>
+      <span class="tf-quick" id="tfqA"></span>
+      <select class="tf" id="tfA" title="Timeframe"></select>
+      <span class="ind-dd" id="indA"></span>
+      <div class="dtype-dd" id="ddtypeA">
+        <button type="button" class="dtype-btn" id="dtype-btnA" title="Chart display type — candles / bars / line">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+            <path d="M4 2v12M8.1 4.2v9M12.2 1.6v10"/>
+            <rect x="2.7" y="5" width="2.6" height="4.2" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
+            <rect x="6.8" y="6.3" width="2.6" height="4.4" rx=".4" fill="currentColor" stroke="none" opacity=".5"/>
+            <rect x="10.9" y="3.6" width="2.6" height="4.8" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
+          </svg>
+          <span class="dtype-caret">▾</span>
+        </button>
+        <div class="dtype-list hidden" id="dtype-listA"></div>
+        <select class="dtype hidden" id="dtypeA" tabindex="-1" aria-hidden="true">
+          <option value="candle_solid">Candles</option>
+          <option value="candle_up_stroke">Hollow Candles</option>
+          <option value="ohlc">Bars</option>
+          <option value="area">Line</option>
+        </select>
+      </div>
+      <button class="scale-btn" id="scaleA" title="Price scale: standard (click = logarithmic)">S</button>
+      <button class="auto-fill-btn" id="afA" title="Fit all candles — 20% empty on the right">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/>
+        </svg>
+      </button>
+      <span class="spacer"></span>
+      <span class="pane-status" id="stA"></span>
+      <span class="pane-settings" id="setA"></span>
+    </div>
+    <div class="chart-wrap"><div class="chart" id="chartA"></div></div>
+    <div class="pane-ranges" id="rangesA"></div>
+  </section>
+
+  <section class="pane" id="paneB">
+    <div class="pane-head">
+      <button class="sym-btn" id="symB" title="Change symbol (search above)">—</button>
+      <span class="sym-name" id="nameB"></span>
+      <span class="tf-quick" id="tfqB"></span>
+      <select class="tf" id="tfB" title="Timeframe"></select>
+      <span class="ind-dd" id="indB"></span>
+      <div class="dtype-dd" id="ddtypeB">
+        <button type="button" class="dtype-btn" id="dtype-btnB" title="Chart display type — candles / bars / line">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+            <path d="M4 2v12M8.1 4.2v9M12.2 1.6v10"/>
+            <rect x="2.7" y="5" width="2.6" height="4.2" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
+            <rect x="6.8" y="6.3" width="2.6" height="4.4" rx=".4" fill="currentColor" stroke="none" opacity=".5"/>
+            <rect x="10.9" y="3.6" width="2.6" height="4.8" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
+          </svg>
+          <span class="dtype-caret">▾</span>
+        </button>
+        <div class="dtype-list hidden" id="dtype-listB"></div>
+        <select class="dtype hidden" id="dtypeB" tabindex="-1" aria-hidden="true">
+          <option value="candle_solid">Candles</option>
+          <option value="candle_up_stroke">Hollow Candles</option>
+          <option value="ohlc">Bars</option>
+          <option value="area">Line</option>
+        </select>
+      </div>
+      <button class="scale-btn" id="scaleB" title="Price scale: standard (click = logarithmic)">S</button>
+      <button class="auto-fill-btn" id="afB" title="Fit all candles — 20% empty on the right">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/>
+        </svg>
+      </button>
+      <span class="spacer"></span>
+      <span class="pane-status" id="stB"></span>
+      <span class="pane-settings" id="setB"></span>
+    </div>
+    <div class="chart-wrap"><div class="chart" id="chartB"></div></div>
+    <div class="pane-ranges" id="rangesB"></div>
+  </section>
+</main>
+
+<aside id="side" class="side" title="Bookmarks — today's quotes">
+  <div id="side-resize" class="side-resize" title="Drag to resize panel"></div>
+  <div class="side-head">
+    <span class="side-title">WATCHLIST</span>
+    <select class="wl-picker" id="wl-switch" aria-label="Select watchlist"></select>
+    <button id="side-collapse" title="Collapse / expand panel">»</button>
+  </div>
+  <div class="wl-organize-bar">
+    <button id="wl-add" type="button">+ Add ticker</button>
+    <button id="wl-edit" type="button">Edit watchlist</button>
+    <button id="wl-import" type="button">Import lists</button>
+    <button id="wl-delete" type="button" class="wl-delete-button" aria-label="Delete list">Delete list</button>
+  </div>
+  <div class="side-cols" id="side-cols" title="Click to sort — ↕: manual order (drag rows)">
+    <button data-sort="code" class="active">Symbol <i>↑</i></button>
+    <button data-sort="price">Price <i></i></button>
+    <button data-sort="chg">CHG <i></i></button>
+    <button data-sort="manual" title="Manual order — drag rows">↕ <i></i></button>
+  </div>
+  <ul id="wl-list"></ul>
+  <div id="wl-info" class="wl-info">
+    <div id="wl-info-resize" class="wl-info-resize" title="Drag to resize symbol info"></div>
+    <div class="wi-head">
+      <span class="wi-title">INFO</span>
+      <a id="wi-link" class="wi-link" href="https://www.tradingview.com/"
+         target="_blank" rel="noopener" title="Open on TradingView">TV ↗</a>
+      <button id="wi-collapse" type="button" title="Collapse / expand symbol info">⌄</button>
+    </div>
+    <div id="wi-body" class="wi-body"><div id="wi-content" class="wi-content"></div></div>
+  </div>
+  <div class="wl-foot">Watchlists and drawings are saved on this device.</div>
+</aside>
+</div>
+
+<footer class="statusbar">
+  <span id="msg"></span>
+  <span class="spacer"></span>
+  <span id="src"></span>
+</footer>
+
+<button id="mob-scrim" type="button" aria-label="Close panel" tabindex="-1" hidden></button>
+<nav class="mobile-only mobile-nav" id="mob-nav" aria-label="Workspace navigation"><button type="button" data-dest="chart" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l4-5 4 2 6-8"/></svg><span>Chart</span></button><button type="button" data-dest="watch" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.5 2.9 1.1-6.2-4.5-4.4 6.2-.9z"/></svg><span>Watchlist</span></button><button type="button" data-dest="draw" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16-.7 4.7L8 20l12-12-4-4zM14.5 5.5l4 4"/></svg><span>Draw</span></button><button type="button" data-dest="settings" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></button></nav>
+
+<dialog class="settings-sheet" id="data-settings" aria-labelledby="data-settings-title">
+  <div class="install-heading"><h2 id="data-settings-title">Data settings</h2><button id="data-close" type="button" aria-label="Close">×</button></div>
+  <p>TradeIt works without a key. Add your own Alpha Vantage key as a fallback for supported daily, weekly and monthly stock and ETF charts.</p>
+  <div id="alpha-saved-badge" class="alpha-saved-badge">Checking for a saved key…</div>
+  <form id="alpha-form" novalidate>
+    <label for="alpha-key">Alpha Vantage API key</label>
+    <input id="alpha-key" name="tradeit-alpha-key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="96" placeholder="Paste your key">
+    <div class="data-actions"><button id="alpha-save" class="install-chip" type="submit">Save key</button><button id="alpha-test" type="button" hidden>Test saved key</button><button id="alpha-remove" type="button" hidden>Remove key</button></div>
+  </form>
+  <p><a href="https://www.alphavantage.co/support/#api-key" target="_blank" rel="noopener noreferrer">Get a free API key from Alpha Vantage</a></p>
+  <p class="data-note">Stored only in this copy of TradeIt. Safari and a Home Screen installation on iPad use separate storage. Enter the key in the one you use.</p>
+  <p class="data-note">TradeIt sends your key directly to Alpha Vantage when needed, never to its own server.</p>
+  <p id="alpha-state" role="status"></p>
+</dialog>
+
+<dialog id="wl-delete-dialog" class="wl-delete-dialog" aria-labelledby="wl-delete-name">
+  <h2 id="wl-delete-name">Delete watchlist?</h2>
+  <p id="wl-delete-copy"></p>
+  <p id="wl-delete-feedback" role="status"></p>
+  <div><button id="wl-delete-cancel" type="button">Cancel</button><button id="wl-delete-confirm" type="button">Delete list</button></div>
+</dialog>
+
+<dialog id="pwa-sheet" aria-labelledby="pwa-title">
+  <div class="install-heading"><img src="./icons/apple-touch.png" alt="" width="48" height="48"><button id="pwa-close" type="button" aria-label="Close">×</button></div>
+  <h2 id="pwa-title"></h2><p id="pwa-lead"></p><ol id="pwa-steps"></ol>
+  <button id="pwa-native" class="install-chip" hidden type="button"></button>
+</dialog>
+<script src="./js/install.js"></script>
+<script src="js/vendor/klinecharts.min.js"></script>
+
+<script src="js/browser-market.js?build=lists8"></script>
+<script src="js/forex-market.js?build=feeds6"></script>
+<script src="js/stock-widget.js?build=lists8"></script>
+<script src="js/forex-search.js?build=watch7"></script>
+<script src="js/stock-directory.js?build=watch7"></script>
+<script src="js/stock-search.js?build=watch7"></script>
+<script src="js/key-vault.js?build=key9"></script>
+<script src="js/data.js?build=key9"></script>
+<script src="js/data-settings.js?build=key9"></script>
+<script src="js/pine/pine-parser.js"></script>
+<script src="js/pine/pine-engine.js"></script>
+<script src="js/pine/pine-loader.js"></script>
+<script src="js/color-picker.js"></script>
+<script src="js/drawings.js?build=feeds6"></script>
+<script src="js/chart-pinch.js"></script>
+<script src="js/chart-auto-axis.js"></script>
+<script src="js/watchlist-model.js?build=lists8"></script>
+<script src="js/watchlist-store.js?build=lists8"></script>
+<script src="js/watchlist-import-parser.js?build=lists8"></script>
+<script src="js/watchlist-import-ui.js?build=lists8"></script>
+<script src="js/watchlist-editor.js?build=watch7"></script>
+<script src="js/floating-panels.js?build=panel10"></script>
+<script src="js/app.js?build=panel10"></script>
+<script src="js/symbol-info.js?build=feeds6"></script>
+<script src="./js/mobile-nav.js?build=panel10"></script>
+</body>
+</html>

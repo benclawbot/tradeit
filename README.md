@@ -1,2 +1,51 @@
-# tradeit
-A mobile-first market charting workspace for stocks, currencies, and crypto.
+![TradeIt: a mobile-first market charting workspace](docs/tradeit-banner.webp)
+
+# TradeIt
+
+**[Open TradeIt](https://tradeit.benclawbot.chatgpt.site/)**
+
+A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a symbol, mark up its chart, and keep it in a watchlist you organize yourself. No sign-in or brokerage account required. TradeIt is for analysis; it does not place orders.
+
+## Start charting
+
+Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. Selecting a drawing tool dismisses the drawer so your next tap places a point. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
+
+| Market | What the chart shows |
+| --- | --- |
+| Stocks & ETFs | Native charts when price history is available. For supported daily, weekly and monthly symbols, you can add your own Alpha Vantage key in **Settings** as a fallback. If native data is unavailable, a supported symbol can open in an embedded TradingView chart; TradeIt’s native drawings and indicators do not apply to that view. |
+| Crypto | Price candles for supported exchange pairs. Available instruments and history depend on the exchange feed. |
+| FX | ECB reference rates via [Frankfurter](https://frankfurter.dev/), not live bid/ask prices. Daily points show published fixings; weekly and monthly points show the last available fixing in each period. There are no invented intraday ranges or volumes. |
+
+## Bring your watchlists
+
+1. Open **Watchlist → Import lists**. Select one or more [TradingView TXT exports](https://www.tradingview.com/support/solutions/43000487233-how-to-import-or-export-a-watchlist/) or ticker-only CSV files.
+2. Review the ticker, duplicate and skipped counts. Pick which list should open, then confirm. Each valid file becomes a separate list; existing lists are not replaced.
+3. Use **Edit watchlist** to move tickers, reorder sections or remove a symbol. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
+
+## Install and storage
+
+- **iPhone or iPad:** open TradeIt in Safari, then tap **Share → Add to Home Screen**. Enable **Open as Web App** if shown, then tap **Add**.
+- **Android:** open it in Chrome and tap **Install** in the app, or use the browser menu’s **Install app / Add to Home screen**.
+- The app shell can reopen offline after it has been cached. Fetching prices and loading embedded charts require a connection.
+
+Watchlist imports are read on your device. Watchlists, chart preferences, drawings and an optional Alpha Vantage key stay in that browser; they do not sync across devices. Clearing site data can remove them. If you use a key, it is sent directly to Alpha Vantage when needed, not to TradeIt’s server. On iPad, Safari and the Home Screen app save keys separately. **Test saved key** verifies the connection without revealing the key.
+
+## Build and test
+
+From the repository root, with Node.js 22+ and npm installed:
+
+```sh
+npm run build
+npm test
+```
+
+The build embeds the browser assets into the Worker; the entry point is `dist/server/index.js`. When deploying to your own ChatGPT Site, supply its own `.openai/hosting.json`. No deployment credentials or account-specific manifest are required to build or run the tests.
+
+| Path | Contents |
+| --- | --- |
+| `dist/` | Browser source: HTML, CSS, chart modules, PWA manifest and offline worker |
+| `dist/indicators/` | Bundled technical indicator scripts |
+| `server/` | Build script, Worker entry and read-only market data routes |
+| `checks/` | Automated tests for chart interactions, feeds, imports, watchlists and PWA behavior |
+
+No API keys, personal accounts, invitation data or private watchlists are bundled. The searchable stock directory is a discovery aid, not a guarantee of price coverage.

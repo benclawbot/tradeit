@@ -1,0 +1,22 @@
+//@version=4
+study(title="Ichimoku Cloud DR", shorttitle="Ichimoku DR", overlay=true)
+conversionPeriods = input(9, minval=1, title="Conversion Line Length")
+basePeriods = input(26, minval=1, title="Base Line Length")
+basePeriods2 = input(180, minval=1, title="Base Line 2 Length")
+laggingSpan2Periods = input(52, minval=1, title="Lagging Span 2 Length")
+displacement = input(26, minval=1, title="Displacement")
+donchian(len) => avg(lowest(len), highest(len))
+conversionLine = donchian(conversionPeriods)
+baseLine = donchian(basePeriods)
+baseLine2 = donchian(basePeriods2)
+leadLine1 = avg(conversionLine, baseLine)
+leadLine2 = donchian(laggingSpan2Periods)
+plot(conversionLine, color=color.new(color.yellow, 40), title="Conversion Line")
+plot(baseLine, color=#991515, title="Base Line")
+plot(baseLine2, color=#991515, title="Base Line 2")
+plot(close, offset = -displacement + 1, color=#e1d8cf, title="Lagging Span")
+p1 = plot(leadLine1, offset = displacement - 1, color=color.green,
+	 title="Lead 1")
+p2 = plot(leadLine2, offset = displacement - 1, color=color.red,
+	 title="Lead 2")
+fill(p1, p2, color = leadLine1 > leadLine2 ? color.new(color.green, 90) : color.new(color.red, 90))

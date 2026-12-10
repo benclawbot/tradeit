@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+await import("../dist/js/watchlist-model.js");
+const W=globalThis.TradeItWatchlistModel,plain=x=>JSON.parse(JSON.stringify(x));
+const stocks=["AAPL","BTC-USD","MSFT","USDCHF=X","^GSPC","NESN.SW"].map(id=>Object.freeze({id,name:id,cls:"test"}));Object.freeze(stocks);
+assert.deepEqual(plain(W.normalize(null,stocks)),{sections:[],byTicker:{}});
+let m=W.create(null,"  US   Tech "),u=m.sections[0].id;
+m=W.create(m,"Macro");const v=m.sections[1].id;
+assert.equal(W.create(m,"us tech").sections.length,2);assert.equal(W.create(m," ").sections.length,2);
+for(const id of ["AAPL","MSFT"])m=W.assign(m,id,u);
+for(const id of ["USDCHF=X","^GSPC"])m=W.assign(m,id,v);
+const unchanged=JSON.stringify(m);
+assert.deepEqual(W.groups(stocks,m).map(g=>g.tickers.map(t=>t.id)),[["BTC-USD","NESN.SW"],["AAPL","MSFT"],["USDCHF=X","^GSPC"]]);
+assert.deepEqual(W.moveTicker(stocks,m,"MSFT",-1).map(t=>t.id),["MSFT","BTC-USD","AAPL","USDCHF=X","^GSPC","NESN.SW"]);
+assert.deepEqual(W.moveTicker(stocks,m,"MSFT",1),stocks);assert.deepEqual(W.moveTicker(stocks,m,"bad",-1),stocks);
+assert.deepEqual(W.moveSection(m,v,-1).sections.map(s=>s.id),[v,u]);assert.deepEqual(W.moveSection(m,u,-1).sections,m.sections);
+assert.equal(W.rename(m,u,"Growth").sections[0].name,"Growth");assert.equal(W.rename(m,u,"macro").sections[0].name,"US Tech");
+assert.equal(W.assign(m,"MSFT","unknown").byTicker.MSFT,u);
+assert.equal(W.assign(m,"MSFT","").byTicker.MSFT,undefined);
+assert.equal(W.forget(m,"AAPL").byTicker.AAPL,undefined);
+const without=W.remove(m,v);assert.equal(without.sections.length,1);assert.deepEqual(W.groups(stocks,without)[0].tickers.map(t=>t.id),["BTC-USD","USDCHF=X","^GSPC","NESN.SW"]);
+assert.equal(W.normalize(m,stocks.filter(t=>t.id!=="AAPL")).byTicker.AAPL,undefined);
+assert.equal(W.groups([],m).length,3); // newly created empty sections remain visible.
+assert.equal(JSON.stringify(m),unchanged);assert.deepEqual(stocks.map(t=>t.id),["AAPL","BTC-USD","MSFT","USDCHF=X","^GSPC","NESN.SW"]);
+const corrupt=JSON.parse('{"sections":[{"id":"sec-2","name":" Macro "},{"id":"sec-2","name":"copy"},{"id":"sec-3","name":"macro"},null],"byTicker":{"__proto__":"sec-2","constructor":"sec-2","MSFT":"missing","^GSPC":"sec-2","old":"sec-2"}}');
+assert.deepEqual(plain(W.normalize(corrupt,stocks)),{sections:[{id:"sec-2",name:"Macro"}],byTicker:{"^GSPC":"sec-2"}});
+assert.equal(W.normalize(m,[]).sections.length,2);assert.notEqual(W.create(null,"Macro").sections,m.sections);
+console.log("Watchlist section migration, creation, deduplication, membership, scoped reordering, deletion, stale metadata pruning and immutable round-trips passed.");

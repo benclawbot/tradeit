@@ -1,0 +1,2822 @@
+/* ════════════════════════════════════════════════════════════
+   TradeIt — application (2 panneaux A/B, recherche, watchlist,
+   indicateurs, dessins, persistance)
+   ============================================================
+   État : window.TD.state = { panes: {A, B}, watchlist, auto }.
+   Persistance :
+     - data/watchlist.json  (moteur 8805, debounce 600 ms)
+     - data/layout.json     (moteur 8805, debounce 800 ms)
+     - data/drawings/<SYM>.json — UN FICHIER PAR SYMBOLE :
+       {symbol, notes, tf:{'*':[dessins partagés à tous les TF]}} (8805, immédiat)
+   Lecture des fichiers : serveur statique 8005 (data/*.json).
+   ════════════════════════════════════════════════════════════ */
+(function main() {
+  "use strict";
+
+  // ── état ──────────────────────────────────────────────────────
+  const state = {
+    panes: {},       // A/B → {chart, el, sym, cls, name, currency, interval,
+                     //        indicators:Set, indPane:{name→paneId}, meta}
+    view: "1",       // "1" | "2" — nombre de charts affichés (défaut : 1)
+    sameSym: false,  // les 2 panneaux affichent le même symbole (TF distincts)
+    syncingCrosshair: false,
+    quotes: {},      // sym → {p, chg, t} — cotation du jour (favoris)
+    sideSort: { key: "code", dir: 1 },   // tri du panneau Favoris (1 = asc)
+    sideCollapsed: false,
+    toolsCollapsed: false,               // menu outils de dessin (gauche)
+    valueCache: {},                      // SYM → fichier valeur (drawings/<SYM>.json)
+    watchlists: [[], [], []],
+    watchNames: ["Watchlist 1","Watchlist 2","Watchlist 3"],
+    watchMeta: [null, null, null],
+    foldedGroups: [new Set(),new Set(),new Set()],
+    wlActive: 0,           // liste affichée (0, 1 ou 2)
+    watchlist: [],         // alias de la liste active (voir setWatchlist)
+    auto: false,
+    timer: null,
+    lastUpdate: 0
+  };
+  window.TD.state = state;
+
+  // Indicateurs proposés dans le menu déroulant.
+  //  - VOL : seul indicateur NATIF conservé (volume).
+  //  - les autres sont fournis par l'interpréteur Pine : chaque script
+  //    .pine du dossier indicators/ est chargé puis ajouté ici par
+  //    pine-loader.js (avant l'application du layout sauvegardé).
+  // main: tracé sur le panneau bougies ; sinon panneau oscillateur dédié.
+  const INDICATORS = [
+    { name: "VOL", main: false, label: "Volume" }
+  ];
+  window.TD.INDICATORS = INDICATORS;
+  const DEFAULT_WATCHLIST = [
+    { id: "AAPL",    name: "Apple Inc.",              cls: "stock" },
+    { id: "VOO",     name: "Vanguard S&P 500 ETF",    cls: "etf" },
+    { id: "XEYX.DE", name: "BNP P.Easy CAC 40 ESG",   cls: "etf" },
+    { id: "MC.PA",   name: "LVMH",                    cls: "stock" },
+    { id: "BTCUSDT", name: "Bitcoin / Tether",        cls: "crypto" },
+    { id: "ETHUSDT", name: "Ethereum / Tether",       cls: "crypto" },
+    { id: "USDCHF=X", name: "US Dollar / Swiss Franc", cls: "forex" },
+    { id: "EURCHF=X", name: "Euro / Swiss Franc",      cls: "forex" }
+  ];
+
+  const $ = sel => document.querySelector(sel);
+  let msgTimer = null;
+
+  // Un seul « commit » de géométrie par frame : resize(), marges verticales
+  // et marge droite sont regroupés dans commitChartGeometry() (plus bas).
+  // Les messages font varier la hauteur de la barre d'état → on reprogramme
+  // ce commit au lieu de redessiner directement les charts.
+  let geomRaf = 0;
+  function scheduleGeometry() {
+    if (geomRaf) return;
+    geomRaf = requestAnimationFrame(() => {
+      geomRaf = 0;
+      commitChartGeometry();
+    });
+  }
+
+  function msg(text, cls) {
+    const el = $("#msg");
+    el.textContent = text || "";
+    el.className = cls || "";
+    const empty = !text;
+    const bar = document.querySelector(".statusbar");
+    if (bar) bar.classList.toggle("no-msg", empty);
+    document.body.classList.toggle("no-status", empty);
+    scheduleGeometry();
+    if (msgTimer) clearTimeout(msgTimer);
+    if (text) msgTimer = setTimeout(() => {
+      el.textContent = ""; el.className = "";
+      if (bar) bar.classList.add("no-msg");
+      document.body.classList.add("no-status");
+      scheduleGeometry();
+    }, 8000);
+  }
+  window.TD.msg = msg;   // utilisé aussi par drawings.js (statut des dessins)
+  window.TD.commitGeometry = commitChartGeometry;   // idem : drag du panneau Outils
+  msg("");               // barre d'état repliée tant qu'il n'y a rien à afficher
+
+  function stamp() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, "0");
+    $("#src").textContent = "TradeIt v1.1 · updated " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  /** Format de l'axe des temps : il dépend du timeframe, pas de la plage
+      visible. On remplace complètement les ticks de KLineChart (qui formatte
+      en MM-DD / YYYY-MM) et on prolonge la grille dans la marge « futur ». */
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad2 = n => String(n).padStart(2, "0");
+
+  function tickMode(interval) {
+    switch (interval) {
+      case "1mo": case "1M": case "1wk": case "1w": return "year";
+      case "1d": return "month";
+      case "4h": return "day";
+      case "1h": case "30m": return "hour";
+      case "15m": return "half";
+      default: return "day";
+    }
+  }
+
+  /** Plage visible en jours. Le bouton surbrillant donne la valeur exacte,
+      mais il est effacé au premier zoom/pan manuel : on retombe alors sur
+      l'intervalle réellement affiché, pour que le formatage suive la vue. */
+  function visibleRangeDays(id) {
+    const btn = document.querySelector("#ranges" + id + " .range-btn.on");
+    if (btn) return btn.dataset.days === "all" ? null : Number(btn.dataset.days);
+    const p = state.panes[id];
+    if (!p) return null;
+    const c = p.chart, data = c.getDataList();
+    if (data.length < 2) return null;
+    const vr = c.getVisibleRange();
+    const i0 = Math.max(0, Math.min(data.length - 1,
+      Math.floor(vr.realFrom != null ? vr.realFrom : vr.from)));
+    const i1 = Math.max(0, Math.min(data.length - 1,
+      Math.ceil(vr.realTo != null ? vr.realTo : vr.to)));
+    return (data[i1].timestamp - data[i0].timestamp) / 86400000;
+  }
+
+  /** Repères de mois sur les axes hebdomadaires (1w/1wk). Chaque entrée est
+      { month: Date.getMonth(), text: libellé ('' = grille sans titre),
+        at: 'start' | 'end' }.
+      3Y : avril, juillet, octobre en début de mois → cadence régulière
+      de 3 mois avec les années en janvier. 5Y : fin juin. */
+  function extraMonthsFor(id) {
+    const days = visibleRangeDays(id);
+    if (days == null) return [];
+    if (days >= 1500 && days <= 2100)
+      return [{ month: 5, text: "Jun", at: "end" }];
+    if (days >= 950 && days <= 1250) return [
+      { month: 3, text: "Apr", at: "start" },
+      { month: 6, text: "Jul", at: "start" },
+      { month: 9, text: "Oct", at: "start" }
+    ];
+    return [];
+  }
+
+  /** Clé de la transition qui crée une graduation : année, mois, jour,
+      heure pleine ou demi-heure. */
+  function tickKey(mode, d) {
+    switch (mode) {
+      case "year": return d.getFullYear();
+      case "month": return d.getFullYear() + "-" + d.getMonth();
+      case "day": return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+      case "hour": return tickKey("day", d) + "-" + d.getHours();
+      case "half": return tickKey("hour", d) + "-" + (d.getMinutes() < 30 ? 0 : 1);
+      default: return tickKey("day", d);
+    }
+  }
+
+  function tickText(mode, d, showExtra) {
+    switch (mode) {
+      case "year":
+        return String(d.getFullYear());
+      case "month":
+        // Mois seul + année au début de l'année (ou à la fin si aucun tick
+        // de janvier n'est visible dans cette année).
+        return MONTHS[d.getMonth()] + (showExtra ? " " + d.getFullYear() : "");
+      case "day":
+        // Jour seul + mois au début du mois (ou à la fin si le 1er est sauté).
+        return String(d.getDate()) + (showExtra ? " " + MONTHS[d.getMonth()] : "");
+      case "hour":
+        // Minuit = 24 h → on affiche le jour du mois, pas "00".
+        return d.getHours() === 0 ? String(d.getDate()) : pad2(d.getHours());
+      case "half":
+        if (d.getHours() === 0 && d.getMinutes() < 30) return String(d.getDate());
+        return pad2(d.getHours()) + ":" + (d.getMinutes() < 30 ? "00" : "30");
+      default:
+        return String(d.getDate());
+    }
+  }
+
+  /** Décide où porter l'information supplémentaire (année pour le mode mois,
+      mois pour le mode jour) : au 1er janvier / 1er du mois si ce tick existe
+      parmi ceux qu'on affiche, sinon au dernier tick du groupe (jour).
+      Pour les mois, l'année va UNIQUEMENT sur janvier, sans repli. */
+  function markExtra(kept, mode, id) {
+    const marked = new Set();
+    if (mode === "month") {
+      const groups = new Map();
+      kept.forEach((c, i) => {
+        const y = c.d.getFullYear();
+        if (!groups.has(y)) groups.set(y, []);
+        groups.get(y).push(i);
+      });
+      groups.forEach(idxs => {
+        // L'année ne s'affiche que sur janvier, jamais en fin d'année.
+        const jan = idxs.find(i => kept[i].d.getMonth() === 0);
+        if (jan !== undefined) marked.add(jan);
+      });
+    } else if (mode === "day") {
+      const groups = new Map();
+      kept.forEach((c, i) => {
+        const k = c.d.getFullYear() + "-" + c.d.getMonth();
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(i);
+      });
+      const list = [...groups.values()];
+      list.forEach((idxs, gi) => {
+        const first = idxs.find(i => kept[i].d.getDate() === 1);
+        if (first !== undefined) { marked.add(first); return; }
+        // Pas de 1er affiché : on marque la fin du mois, sauf si le mois
+        // suivant porte déjà son propre libellé sur son premier jour
+        // (sinon on aurait deux noms de mois côte à côte).
+        const next = list[gi + 1];
+        const nextHasFirst = next && next.some(i => kept[i].d.getDate() === 1);
+        if (!nextHasFirst) marked.add(idxs[idxs.length - 1]);
+      });
+    }
+    return marked;
+  }
+
+  function buildTimeTicks(ctx, id) {
+    const fallback = (ctx.defaultTicks || []).slice();
+    const p = state.panes[id];
+    if (!p) return fallback;
+    const chart = p.chart, ts = chart.getChartStore().getTimeScaleStore();
+    const data = chart.getDataList();
+    if (data.length < 2) return fallback;
+    const width = (ctx.bounding && ctx.bounding.width) || 0;
+    const last = data.length - 1;
+    const iv = data[last].timestamp - data[last - 1].timestamp;
+    if (!(iv > 0)) return fallback;
+    const mode = tickMode(p.interval);
+    const minPx = mode === "year" ? 62
+      : mode === "month" ? 46
+        : mode === "day" ? 38 : 46;
+    const vr = chart.getVisibleRange();
+    const from = Math.max(0, Math.min(last, vr.realFrom != null ? vr.realFrom : vr.from));
+
+    // Repères de mois sur les bougies hebdo (selon la plage visible).
+    const extra = mode === "year" ? extraMonthsFor(id) : [];
+    // Candidats : premier tick visible + chaque franchissement de frontière.
+    const cands = [];
+    let prevKey = null, prevDate = null;
+    for (let i = from; i <= from + 5000; i++) {
+      const coord = ts.dataIndexToCoordinate(i);
+      if (coord > width - 2) break;
+      const val = i < data.length ? data[i].timestamp
+        : data[last].timestamp + (i - last) * iv;
+      const d = new Date(val);
+      const key = tickKey(mode, d);
+      if (key !== prevKey) {
+        cands.push({ coord, value: val, d, kind: "main" });
+        prevKey = key;
+      } else if (extra.length && prevDate &&
+                 (d.getFullYear() !== prevDate.getFullYear() ||
+                  d.getMonth() !== prevDate.getMonth())) {
+        // `at:'end'` marque le mois qui se termine (tick sur le mois suivant) ;
+        // `at:'start'` marque le mois qui commence (tick sur sa 1ʳᵉ barre).
+        const e = extra.find(x => x.month ===
+          (x.at === "start" ? d.getMonth() : prevDate.getMonth()));
+        if (e) cands.push({ coord, value: val, d,
+          kind: e.text ? "month" : "grid", text: e.text });
+      }
+      prevDate = d;
+    }
+    if (!cands.length) return fallback;
+
+    // Espacement minimal (plus serré pour les repères de mois), puis libellés.
+    const kept = [];
+    let prevCoord = -Infinity;
+    // Quand des repères de mois sont ajoutés, on resserre les espacements
+    // pour que les années et les mois puissent cohabiter sur le même axe.
+    const yearNeed = extra.length ? 36 : minPx;
+    const monthNeed = extra.length ? 26 : 38;
+    cands.forEach((c, idx) => {
+      const isExtra = c.kind === "month" || c.kind === "grid";
+      const need = isExtra ? monthNeed : yearNeed;
+      if (c.coord - prevCoord < need) return;
+      // Un repère de mois ne doit pas faire sauter l'année suivante.
+      if (isExtra) {
+        const nextYear = cands.slice(idx + 1).find(x => x.kind === "main");
+        if (nextYear && nextYear.coord - c.coord < yearNeed) return;
+      }
+      kept.push(c);
+      prevCoord = c.coord;
+    });
+    const marked = markExtra(kept, mode, id);
+    return kept.map((c, i) => ({
+      text: c.kind === "month" || c.kind === "grid"
+        ? c.text : tickText(mode, c.d, marked.has(i)),
+      coord: c.coord, value: c.value
+    }));
+  }
+
+  function registerExtendedXAxis() {
+    ["A", "B"].forEach(id => klinecharts.registerXAxis({
+      name: "ext_" + id,
+      createTicks: ctx => buildTimeTicks(ctx, id)
+    }));
+  }
+
+  /** Légendes du tooltip du chart : les cinq premières lignes sont celles
+      de KLineChart ; la ligne Volume prend la couleur hausse/baisse de la
+      bougie survolée. */
+  /** Volume abrégé K / M / B avec une décimale (comme le formatage natif). */
+  function compactVolume(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "n/a";
+    const a = Math.abs(n);
+    if (a >= 1e9) return (n / 1e9).toFixed(1) + "B";
+    if (a >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (a >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return n.toFixed(1);
+  }
+
+  function candleTooltipLegends(info, styles, referenceOnly) {
+    if(referenceOnly) return [{title:"date",value:"{time}"},{title:"reference rate",value:"{close}"}];
+    const cur = (info && info.current) || {};
+    const up = Number(cur.close) >= Number(cur.open);
+    const mark = (styles && styles.priceMark && styles.priceMark.last) || {};
+    const color = up ? mark.upColor : mark.downColor;
+    const volumeText = compactVolume(cur.volume);
+    return [
+      { title: "time", value: "{time}" },
+      { title: "open", value: "{open}" },
+      { title: "high", value: "{high}" },
+      { title: "low", value: "{low}" },
+      { title: "close", value: "{close}" },
+      { title: "volume", value: { text: volumeText, color } }
+    ];
+  }
+
+  // ── panneaux : création ───────────────────────────────────────
+  function initPane(id) {
+    const el = $("#chart" + id);
+    const p = {
+      chart: klinecharts.init(el, {
+        types: [{ type: "candle_solid" }],
+        locale: "en-US"
+      }),
+      el,
+      sym: null, cls: "stock", name: "", currency: "",
+      interval: "1d", scale: "normal",   // "normal" | "log" (échelle de prix)
+      dtype: "candle_solid",             // "candle_solid" | "ohlc" | "area"
+      baseBarSpace: null,                // largeur de bougie du réglage par défaut
+      indicators: new Set(),
+      indPane: {},
+      indParams: {},          // nom Pine → { inputId: valeur } (par panneau)
+      indStyles: {},          // nom Pine → { plots:{}, fills:{} } (par panneau)
+      chips: {},          // nom d'indicateur → chip de CE panneau (INDICATORS est partagé)
+      meta: null,
+      loading: false
+    };
+    state.panes[id] = p;
+    window.TradeItPinch?.attach({chart:p.chart,el});
+    window.TradeItChartAutoAxis?.install(p.chart);
+    applyPriceGap(id);
+    // Légendes : les icônes occupent la gauche (12-45 px), le texte démarre à
+    // 54 px via offsetLeft (appliqué une seule fois) plutôt que via marginLeft
+    // (appliqué à chaque valeur) — sinon les valeurs étaient très espacées.
+    p.chart.setStyles({
+      candle: {
+        tooltip: {
+          offsetLeft: 46, text: { marginRight: 4 },
+          // Volume coloré selon le sens de la bougie survolée.
+          custom: (info,styles) => candleTooltipLegends(info,styles,p.meta?.referenceOnly)
+        }
+      },
+      indicator: { tooltip: { offsetLeft: 46, text: { marginLeft: 8, marginRight: 4 } } }
+    });
+    // Ordre des étiquettes de prix sur l'axe Y : échelle (déjà dessinée en
+    // premier), puis ligne de prix, puis cours courant au-dessus de tout.
+    try {
+      const yw = p.chart.getDrawPaneById("candle_pane").getYAxisWidget();
+      const overlayDraw = yw.updateOverlay;
+      yw.updateOverlay = function (ctx) {
+        // Rien à dessiner sur l'axe Y tant que les bougies ne sont pas là
+        // (le crosshair KLineChart lit un prix sur une liste vide).
+        const data = p.chart.getDataList();
+        if (!data || !data.length) return;
+        overlayDraw.call(this, ctx);
+        if (this._candleLastPriceLabelView) this._candleLastPriceLabelView.draw(ctx);
+      };
+    } catch (e) {}
+    // Échelle en pourcentage : ligne de niveau 0 % en trait tiré, blanche
+    // pâle, visible UNIQUEMENT dans ce mode. KLineChart prend pour base la
+    // clôture de la 1re bougie visible — on la convertit en pixel à chaque
+    // redraw, donc la ligne suit le zoom/le défilement.
+    try {
+      const mw = p.chart.getDrawPaneById("candle_pane")._mainWidget;
+      const origMain = mw.updateMain.bind(mw);
+      mw.updateMain = function (ctx) {
+        origMain(ctx);
+        if (p.scale !== "percentage") return;
+        const base = p.chart.getChartStore().getVisibleFirstData();
+        if (!base || !Number.isFinite(base.close)) return;
+        const yAxis = p.chart.getDrawPaneById("candle_pane").getAxisComponent();
+        const y = yAxis && yAxis.convertToPixel(base.close);
+        if (!Number.isFinite(y)) return;
+        const width = mw.getBounding().width;
+        const light = document.documentElement.classList.contains("theme-light");
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = light ? "rgba(50,56,66,0.38)" : "rgba(225,228,234,0.45)";
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y) + 0.5);
+        ctx.lineTo(width, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.restore();
+      };
+    } catch (e) {}
+    // axe X étendu : dates aussi dans la zone future (après la dernière bougie)
+    const xp = p.chart.getXAxisPane();
+    xp.setOptions({ axisOptions: { name: "ext_" + id, scrollZoomEnabled: true } });
+    const ax = xp.getAxisComponent();
+    if (ax && ax.buildTicks) ax.buildTicks(true);
+    p.chart.subscribeAction("onDataReady", () => {
+      // Un bouton de plage vient de régler le zoom : ne pas l'écraser avec
+      // le zoom mémorisé du symbole (onDataReady peut arriver après le nôtre).
+      if (p.rangeLock) return;
+      restoreZoom(id);   // dernier zoom du symbole (ou défaut)
+      p.chart.setOffsetRightDistance(futureMargin(p.chart));
+    });
+    p.chart.subscribeAction("onCrosshairChange", ch => onCrosshairChange(id, ch));
+
+    // ⚙ dans la légende du panneau Pine → ouvre les réglages de ce script.
+    p.chart.subscribeAction("onTooltipIconClick", ev => {
+      if (!ev || ev.iconId !== "pine-settings" || !ev.indicatorName) return;
+      const cfg = INDICATORS.find(c => c.name === ev.indicatorName);
+      if (!cfg) return;
+      // Le ⚙ du menu est dans une liste fermée (rect 0) : on ancre le dialogue
+      // sur le bouton du menu déroulant, toujours visible.
+      const anchor = document.querySelector("#ind" + id + " .ind-dd-btn");
+      if (anchor) {
+        paramPopupOpenedAt = Date.now();
+        openParamPopup(id, cfg, anchor);
+      }
+    });
+
+    // select timeframe
+    const tf = $("#tf" + id);
+    tf.addEventListener("change", () => {
+      if (!tfList(id).includes(tf.value)) return;   // valeur vide/invalide → ignoré
+      clearActiveRange(id);
+      p.interval = tf.value;
+      updateTfSelect(id);
+      loadPane(id);
+      saveLayoutSoon();
+    });
+
+    // Copie en boutons du menu déroulant : accès direct à 1H / 4H / D.
+    const tfq = $("#tfq" + id);
+    [["1h", "1H"], ["4h", "4H"], ["1d", "D"]].forEach(([value, label]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tf-quick-btn";
+      b.dataset.tf = value;
+      b.textContent = label;
+      b.title = "Timeframe " + label;
+      b.addEventListener("click", () => {
+        if (tf.value === value) return;
+        tf.value = value;
+        tf.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      tfq.appendChild(b);
+    });
+
+    // échelle normale / log / pourcentage
+    $("#scale" + id).addEventListener("click", () => cycleScale(id));
+    $("#af" + id).addEventListener("click", () => autoFill(id));
+
+    // type d'affichage (bougies / barres / ligne)
+    setupDTypeDropdown(id);
+    $("#dtype" + id).addEventListener("change", e => setChartType(id, e.target.value));
+
+    // échelle de temps en bas du chart
+    const rangeHost = $("#ranges" + id);
+    if (rangeHost) {
+      RANGES.forEach(([label, days, kind]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "range-btn";
+        b.textContent = label;
+        b.dataset.days = days === null ? "all" : String(days);
+        b.title = "Show " + label;
+        b.addEventListener("click", ev => { ev.stopPropagation(); applyRange(id, days, kind); });
+        rangeHost.appendChild(b);
+      });
+    }
+    // Zoom/scroll manuels (molette, glisser) → la plage choisie n'est plus
+    // active. KLineChart garde sinon l'état « clic sur point » du dernier
+    // dessin posé : les poignées « ouvertes » réapparaissent au zoom suivant.
+    el.addEventListener("wheel", () => {
+      clearActiveRange(id);
+      if (TDRAW.clearEventState) TDRAW.clearEventState(id);
+    }, { passive: true });
+    el.addEventListener("pointermove", e => {
+      if (!e.buttons) return;
+      clearActiveRange(id);
+      const store = p.chart.getChartStore().getOverlayStore();
+      const click = store.getClickInstanceInfo && store.getClickInstanceInfo();
+      const pressed = store.getPressedInstanceInfo && store.getPressedInstanceInfo();
+      // On ne touche pas à l'état pendant le glisser d'un point de dessin.
+      if (click && click.instance && (!pressed || !pressed.instance) &&
+          TDRAW.clearEventState) TDRAW.clearEventState(id);
+    }, { passive: true });
+
+    // indicateurs — liste déroulante (remplace la rangée de chips :
+    // libère de l'espace dans le menu du panneau)
+    const bar = $("#ind" + id);
+    const dd = document.createElement("div");
+    dd.className = "ind-dd-box";
+    const btn = document.createElement("button");
+    btn.className = "ind-dd-btn";
+    btn.title = "Indicators — show/hide in this pane";
+    const caret = document.createElement("span");
+    caret.className = "ind-dd-caret";
+    caret.textContent = "▾";
+    const badge = document.createElement("span");
+    badge.className = "ind-dd-count hidden";
+    btn.innerHTML =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" ' +
+      'stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="1.2" y="2.2" width="13.6" height="11.6" rx="1.2"/>' +
+      '<path d="M3 10.2l2.5-2.9 2.2 1.7 3.3-4.4"/>' +
+      '<path d="M8.7 4.6H11v2.3"/>' +
+      '<path d="M3.6 12.1v-1.8M5.8 12.1v-3M8 12.1v-2.1"/>' +
+      '</svg>';
+    btn.appendChild(caret);
+    btn.appendChild(badge);
+    const list = document.createElement("div");
+    list.className = "ind-dd-list hidden";
+    p.indList = list;
+    buildIndicatorItems(id);
+    dd.appendChild(btn);
+    dd.appendChild(list);
+    bar.appendChild(dd);
+    p.dd = { btn, list, badge };
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const willOpen = list.classList.contains("hidden");
+      closeIndDropdowns();
+      if (willOpen) {
+        list.classList.remove("hidden");
+        btn.classList.add("open");
+      }
+    });
+    // (les outils de dessin sont dans le menu GAUCHE global — #toolsmenu)
+  }
+
+  // ── paramètres des scripts Pine (input()) ─────────────────────
+  let paramPopup = null;
+  let paramPopupOpenedAt = 0;   // évite que le clic sur l'icône referme le popup
+  function closeParamPopup() {
+    if (paramPopup) { paramPopup.remove(); paramPopup = null; }
+  }
+
+  function swatchButton(color, title, defColor) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pp-swatch";
+    b.style.backgroundColor = color;
+    b.dataset.color = color;
+    b.dataset.def = defColor || color;
+    b.title = title;
+    b.addEventListener("click", () => {
+      if (!window.TDCOLOR) return;
+      const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : "#8a8f98";
+      window.TDCOLOR.open({
+        color: hex, anchor: b, title: title,
+        onPick: c => { b.style.backgroundColor = c; b.dataset.color = c; }
+      });
+    });
+    return b;
+  }
+
+  /** Onglet Style : une ligne par plot/fill du script, générée depuis ses
+      métadonnées (describe()). Renvoie {el, collect(), reset()}. */
+  function buildStylePanel(cfg, saved) {
+    const el = document.createElement("div");
+    el.className = "pp-panel pp-style hidden";
+    const ctrl = { plots: {}, fills: {} };
+    const savedPlots = (saved && saved.plots) || {};
+    const savedFills = (saved && saved.fills) || {};
+
+    const mkRow = (title, visible, controls) => {
+      const row = document.createElement("div");
+      row.className = "pp-style-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = visible;
+      cb.className = "pp-style-check";
+      const n = document.createElement("span");
+      n.className = "pp-name";
+      n.textContent = title;
+      const box = document.createElement("span");
+      box.className = "pp-style-ctrl";
+      controls.forEach(c => box.appendChild(c));
+      row.appendChild(cb); row.appendChild(n); row.appendChild(box);
+      el.appendChild(row);
+      return cb;
+    };
+
+    (cfg.plots || []).forEach(pl => {
+      if (pl.isShape && String(pl.shape || "").indexOf("triangle") >= 0) return;
+      const ov = savedPlots[pl.key] || {};
+      const color = ov.color || (typeof pl.color === "string" ? pl.color : "#8a8f98");
+      const sw = swatchButton(color, (pl.title || pl.key) + " color",
+        typeof pl.color === "string" ? pl.color : "#8a8f98");
+      const resetColor = document.createElement("button");
+      resetColor.type = "button";
+      resetColor.className = "pp-style-reset";
+      resetColor.textContent = "R";
+      resetColor.title = "Reset this color to the script default";
+      resetColor.addEventListener("click", ev => {
+        ev.stopPropagation();
+        // Une seule couleur : les autres réglages de la ligne sont gardés.
+        sw.dataset.color = sw.dataset.def;
+        sw.style.backgroundColor = sw.dataset.def;
+      });
+      const sel = document.createElement("select");
+      sel.className = "pp-style-select";
+      [["native", "Native"], ["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"]]
+        .forEach(([v, t]) => {
+          const o = document.createElement("option");
+          o.value = v; o.textContent = t;
+          if (v === (ov.dash || "native")) o.selected = true;
+          sel.appendChild(o);
+        });
+      // Épaisseur du trait (size KLineChart) — 1 à 5 px, défaut = linewidth Pine.
+      const wsel = document.createElement("select");
+      wsel.className = "pp-style-width";
+      wsel.title = "Line width";
+      const defWidth = Number.isFinite(pl.linewidth) && pl.linewidth > 0
+        ? pl.linewidth : 1;
+      wsel.dataset.def = String(defWidth);
+      for (let w = 1; w <= 5; w++) {
+        const o = document.createElement("option");
+        o.value = String(w); o.textContent = String(w);
+        if (w === (ov.width !== undefined ? Number(ov.width) : defWidth)) o.selected = true;
+        wsel.appendChild(o);
+      }
+      const controls = [sw, resetColor, sel, wsel];
+      let val = null;
+      if (Number.isFinite(pl.value)) {
+        val = document.createElement("input");
+        val.type = "number";
+        val.className = "pp-style-value";
+        val.dataset.def = pl.value;
+        val.value = ov.value !== undefined ? ov.value : pl.value;
+        controls.push(val);
+      }
+      const cb = mkRow(pl.title || pl.key, ov.visible !== false, controls);
+      ctrl.plots[pl.key] = { cb, sw, sel, wsel, val };
+    });
+
+    (cfg.fills || []).forEach((fl, i) => {
+      const ov = savedFills[i] || {};
+      const color = ov.color || (typeof fl.color === "string" ? fl.color : "#8a8f98");
+      const sw = swatchButton(color, "Fill " + (i + 1) + " color",
+        typeof fl.color === "string" ? fl.color : "#8a8f98");
+      const controls = [sw];
+      let topSw = null, botSw = null;
+      if (fl.gradient) {
+        topSw = swatchButton(ov.topColor || fl.topColor || "#8a8f98", "Gradient top",
+          fl.topColor || "#8a8f98");
+        botSw = swatchButton(ov.bottomColor || fl.bottomColor || "#8a8f98", "Gradient bottom",
+          fl.bottomColor || "#8a8f98");
+        controls.push(topSw, botSw);
+      }
+      const cb = mkRow("Fill " + (i + 1), ov.visible !== false, controls);
+      ctrl.fills[i] = { cb, sw, topSw, botSw };
+    });
+
+    return {
+      el,
+      collect() {
+        const plots = {}, fills = {};
+        Object.keys(ctrl.plots).forEach(key => {
+          const c = ctrl.plots[key];
+          plots[key] = {
+            visible: c.cb.checked,
+            color: c.sw.dataset.color,
+            dash: c.sel.value,
+            width: Number(c.wsel.value),
+            value: c.val ? Number(c.val.value) : undefined
+          };
+        });
+        Object.keys(ctrl.fills).forEach(i => {
+          const c = ctrl.fills[i];
+          fills[i] = {
+            visible: c.cb.checked, color: c.sw.dataset.color,
+            topColor: c.topSw ? c.topSw.dataset.color : undefined,
+            bottomColor: c.botSw ? c.botSw.dataset.color : undefined
+          };
+        });
+        const plotValues = {};
+        Object.keys(plots).forEach(k => {
+          if (Number.isFinite(plots[k].value)) plotValues[k] = plots[k].value;
+        });
+        return { plots, fills, plotValues };
+      },
+      reset() {
+        el.querySelectorAll(".pp-swatch").forEach(s => {
+          s.dataset.color = s.dataset.def;
+          s.style.backgroundColor = s.dataset.def;
+        });
+        Object.keys(ctrl.plots).forEach(key => {
+          const c = ctrl.plots[key];
+          c.cb.checked = true; c.sel.value = "native";
+          c.wsel.value = c.wsel.dataset.def;
+          if (c.val) c.val.value = c.val.dataset.def;
+        });
+        Object.keys(ctrl.fills).forEach(i => { ctrl.fills[i].cb.checked = true; });
+      }
+    };
+  }
+
+  function openParamPopup(id, cfg, anchor) {
+    closeParamPopup();
+    const p = state.panes[id];
+    if (!p) return;
+    const defs = (cfg.inputs || []).filter(i => !i.hidden);
+    const vals = Object.assign({}, p.indParams[cfg.name] || {});
+    const styleSaved = p.indStyles[cfg.name] || {};
+    const pop = document.createElement("div");
+    pop.className = "pine-params";
+    pop.addEventListener("click", e => e.stopPropagation());
+    const title = document.createElement("div");
+    title.className = "pp-title";
+    title.textContent = cfg.label || cfg.name;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "pp-title-close";
+    close.textContent = "×";
+    close.title = "Close without saving";
+    close.addEventListener("click", ev => {
+      ev.stopPropagation();
+      closeParamPopup();
+    });
+    title.appendChild(close);
+    pop.appendChild(title);
+
+    const tabs = document.createElement("div");
+    tabs.className = "pp-tabs";
+    const inputPanel = document.createElement("div");
+    inputPanel.className = "pp-panel pp-fields";
+    const stylePanel = buildStylePanel(cfg, styleSaved);
+    const tabDefs = [
+      ["Inputs", inputPanel],
+      ["Style", stylePanel.el]
+    ];
+    tabDefs.forEach(([label, panel], i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pp-tab" + (i === 0 ? " on" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        tabDefs.forEach(([, pn]) => pn.classList.add("hidden"));
+        tabs.querySelectorAll(".pp-tab").forEach(x => x.classList.remove("on"));
+        panel.classList.remove("hidden");
+        b.classList.add("on");
+      });
+      tabs.appendChild(b);
+      panel.classList.toggle("hidden", i !== 0);
+      pop.appendChild(panel);
+    });
+
+    defs.forEach(inp => {
+      const row = document.createElement("label");
+      row.className = "pp-row";
+      const name = document.createElement("span");
+      name.className = "pp-name";
+      name.textContent = inp.title || inp.id;
+      const cur = vals[inp.id] !== undefined ? vals[inp.id] : inp.defval;
+      let ctrl;
+      if (inp.type === "bool") {
+        ctrl = document.createElement("input");
+        ctrl.type = "checkbox";
+        ctrl.checked = !!cur;
+      } else if (inp.options && inp.options.length) {
+        ctrl = document.createElement("select");
+        inp.options.forEach(o => {
+          const op = document.createElement("option");
+          op.value = o; op.textContent = o;
+          if (String(o) === String(cur)) op.selected = true;
+          ctrl.appendChild(op);
+        });
+      } else {
+        ctrl = document.createElement("input");
+        ctrl.type = inp.type === "number" ? "number" : "text";
+        if (inp.type === "number") {
+          if (inp.minval !== undefined) ctrl.min = inp.minval;
+          if (inp.maxval !== undefined) ctrl.max = inp.maxval;
+          if (inp.step !== undefined) ctrl.step = inp.step;
+        }
+        ctrl.value = cur;
+      }
+      ctrl.dataset.input = inp.id;
+      row.appendChild(name);
+      row.appendChild(ctrl);
+      inputPanel.appendChild(row);
+    });
+
+    const foot = document.createElement("div");
+    foot.className = "pp-foot";
+    let resetAll = false;
+    const reset = document.createElement("button");
+    reset.type = "button"; reset.textContent = "Defaults";
+    reset.title = "Restore script defaults";
+    const apply = document.createElement("button");
+    apply.type = "button"; apply.textContent = "Apply";
+    reset.addEventListener("click", () => {
+      inputPanel.querySelectorAll("[data-input]").forEach(c => {
+        const inp = defs.find(x => x.id === c.dataset.input);
+        if (!inp) return;
+        if (c.type === "checkbox") c.checked = !!inp.defval;
+        else c.value = inp.defval;
+      });
+      stylePanel.reset();
+      resetAll = true;
+    });
+    apply.addEventListener("click", () => {
+      const next = {};
+      inputPanel.querySelectorAll("[data-input]").forEach(c => {
+        const inp = defs.find(x => x.id === c.dataset.input);
+        if (!inp) return;
+        next[inp.id] = inp.type === "bool" ? c.checked
+          : inp.type === "number" ? Number(c.value) : c.value;
+      });
+      p.indParams[cfg.name] = next;
+      p.indStyles[cfg.name] = resetAll ? {} : stylePanel.collect();
+      if (p.indicators.has(cfg.name)) {
+        if (p.indPane[cfg.name]) p.chart.removeIndicator(p.indPane[cfg.name], cfg.name);
+        const conf = indicatorConfig(cfg, next, p.indStyles[cfg.name], id);
+        const paneId = cfg.main
+          ? p.chart.createIndicator(conf, true, { id: "candle_pane" })
+          : p.chart.createIndicator(conf, true);
+        p.indPane[cfg.name] = paneId;
+      }
+      saveLayoutNow();   // persistence immédiate (même si on recharge vite)
+      closeParamPopup();
+    });
+    foot.appendChild(reset);
+    foot.appendChild(apply);
+    pop.appendChild(foot);
+    pop.insertBefore(tabs, foot);
+    document.body.appendChild(pop);
+    paramPopup = pop;
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + "px";
+    let top = r.bottom + 4;
+    if (top + pop.offsetHeight > window.innerHeight - 8)
+      top = Math.max(8, r.top - pop.offsetHeight - 4);
+    pop.style.top = top + "px";
+  }
+
+  // Icônes SVG (carré + croix / engrenage) : rendu net et alignement prévisible,
+  // contrairement aux glyphes « × » et « ⚙ » dont les métriques varient.
+  const IND_CLOSE_ICON =
+    '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
+      '<rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="none" ' +
+        'stroke="currentColor" stroke-width="1.2"/>' +
+      '<path d="M5 5 11 11M11 5 5 11" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.3" stroke-linecap="round"/>' +
+    '</svg>';
+  const IND_GEAR_ICON =
+    '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">' +
+      '<path fill="currentColor" d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94' +
+      'c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61' +
+      'l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96' +
+      'c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41' +
+      'h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29' +
+      'L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87' +
+      'C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12' +
+      's0.02,0.64,0.06,0.94l-2.03,1.58c-0.18,0.14-0.23,0.41-0.12,0.61' +
+      'l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96' +
+      'c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54c0.05,0.24,0.24,0.41,0.48,0.41' +
+      'h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94' +
+      'l2.39,0.96c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32' +
+      'c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6' +
+      's1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/>' +
+    '</svg>';
+
+  // Boutons DOM superposés à la légende : clics natifs fiables (le canvas ne
+  // donne pas d'icônes cliquables exploitables).
+  const IND_CONTROLS = [
+    { kind: "close", icon: IND_CLOSE_ICON, left: 12, top: 9, title: "Remove — " },
+    { kind: "gear", icon: IND_GEAR_ICON, left: 30, top: 8, title: "Settings — " }
+  ];
+
+  function positionIndicatorControls(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    const wrap = document.querySelector("#chart" + id).parentElement;
+    const store = p.chart.getChartStore().getIndicatorStore();
+    Object.keys(p.indPane || {}).forEach(name => {
+      if (!p.indPane[name]) return;
+      // Sur le panneau bougies, la légende Pine est dessinée sous celle des
+      // bougies, une ligne par indicateur visible (~20 px d'écart).
+      const isMain = p.indPane[name] === "candle_pane";
+      let line = 0;
+      if (isMain) {
+        try {
+          const visible = store.getInstances("candle_pane").filter(i => i.visible);
+          line = Math.max(0, visible.findIndex(i => i.name === name));
+        } catch (e) {}
+      }
+      try {
+        const b = p.chart.getDrawPaneById(p.indPane[name]).getBounding();
+        const shift = isMain ? 21 + 20 * line : 0;
+        IND_CONTROLS.forEach(ctl => {
+          const btn = wrap && wrap.querySelector('.ind-legend-' + ctl.kind +
+            '[data-ind="' + name + '"]');
+          if (!btn) return;
+          btn.style.top = (b.top + ctl.top + shift) + "px";
+          btn.style.left = ctl.left + "px";
+        });
+      } catch (e) {}
+    });
+  }
+
+  function addIndicatorControls(id, name) {
+    const wrap = document.querySelector("#chart" + id).parentElement;
+    if (!wrap) return;
+    const cfg = INDICATORS.find(c => c.name === name);
+    IND_CONTROLS.forEach(ctl => {
+      // Pas de ⚙ pour un indicateur natif sans réglages (ex. VOL).
+      if (ctl.kind === "gear" && !(cfg && cfg.inputs && cfg.inputs.length)) return;
+      let btn = wrap.querySelector('.ind-legend-' + ctl.kind +
+        '[data-ind="' + name + '"]');
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ind-legend-" + ctl.kind;
+        btn.dataset.ind = name;
+        btn.innerHTML = ctl.icon;
+        btn.title = ctl.title + name;
+        btn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          const p = state.panes[id];
+          if (ctl.kind === "close") {
+            // Même chemin que le bouton du menu : retire le plot et le panneau.
+            if (cfg && p && p.indicators.has(name)) toggleIndicator(id, cfg);
+          } else {
+            const anchor = document.querySelector("#ind" + id + " .ind-dd-btn");
+            if (cfg && anchor) {
+              paramPopupOpenedAt = Date.now();
+              openParamPopup(id, cfg, anchor);
+            }
+          }
+        });
+        wrap.appendChild(btn);
+      }
+    });
+    positionIndicatorControls(id);
+  }
+
+  function removeIndicatorControls(id, name) {
+    const wrap = document.querySelector("#chart" + id).parentElement;
+    if (!wrap) return;
+    IND_CONTROLS.forEach(ctl => {
+      const btn = wrap.querySelector('.ind-legend-' + ctl.kind +
+        '[data-ind="' + name + '"]');
+      if (btn) btn.remove();
+    });
+    // Les légendes des autres indicateurs du panneau bougies remontent d'une ligne.
+    positionIndicatorControls(id);
+  }
+
+  // Reconstruit le menu d'un panneau à partir de INDICATORS (appelé à
+  // l'init puis après le chargement asynchrone des scripts Pine).
+  function buildIndicatorItems(id) {
+    const p = state.panes[id];
+    if (!p || !p.indList) return;
+    p.indList.innerHTML = "";
+    p.chips = {};
+    INDICATORS.forEach(cfg => {
+      const row = document.createElement("div");
+      row.className = "ind-dd-item";
+      row.dataset.ind = cfg.name;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ind-dd-toggle";
+      b.textContent = cfg.label || cfg.name;
+      b.title = cfg.main ? "Script Pine tracé sur le graphique de prix"
+        : (cfg.name === "VOL" ? "Volume (natif)" : "Script Pine — panneau dédié");
+      b.addEventListener("click", ev => {
+        ev.stopPropagation();
+        toggleIndicator(id, cfg);
+      });
+      row.appendChild(b);
+      if (cfg.inputs && cfg.inputs.length) {
+        const gear = document.createElement("button");
+        gear.type = "button";
+        gear.className = "ind-dd-gear";
+        gear.textContent = "⚙";
+        gear.title = "Parameters — " + (cfg.label || cfg.name);
+        gear.addEventListener("click", ev => {
+          ev.stopPropagation();
+          openParamPopup(id, cfg, gear);
+        });
+        row.appendChild(gear);
+      }
+      p.indList.appendChild(row);
+      p.chips[cfg.name] = row;
+      row.classList.toggle("on", p.indicators.has(cfg.name));
+    });
+    if (p.dd) {   // null lors du tout premier appel (initPane crée p.dd juste après)
+      p.dd.badge.textContent = p.indicators.size;
+      p.dd.badge.classList.toggle("hidden", p.indicators.size === 0);
+    }
+  }
+
+  window.TD.rebuildIndicatorMenus = function () {
+    ["A", "B"].forEach(id => { if (state.panes[id]) buildIndicatorItems(id); });
+  };
+
+  function tfList(id) {
+    const p = state.panes[id];
+    return TD.isForex(p.sym,p.cls) ? TD.TF_FOREX : TD.isCrypto(p.sym,p.cls) ? TD.TF_CRYPTO : TD.TF_STOCK;
+  }
+
+  // Libellés courts (style TradingView) — la valeur envoyée au serveur
+  // reste l'intervalle natif (1d, 1wk, 1w…).
+  const TF_LABEL = { "1d": "D", "1wk": "W", "1w": "W", "1mo": "M", "1M": "M" };
+
+  function updateTfSelect(id) {
+    const p = state.panes[id];
+    const tf = $("#tf" + id);
+    const list = tfList(id);
+    if (!list.includes(p.interval)) p.interval = "1d";   // layout ancien → D
+    tf.innerHTML = "";
+    list.forEach(t => {
+      const o = document.createElement("option");
+      o.value = t;
+      o.textContent = TF_LABEL[t] || t;
+      if (t === p.interval) o.selected = true;
+      tf.appendChild(o);
+    });
+    // Le bouton actif indique la taille de bougie courante.
+    const quick = $("#tfq" + id);
+    if (quick) quick.querySelectorAll(".tf-quick-btn").forEach(b => {
+      b.classList.toggle("hidden",!list.includes(b.dataset.tf));
+      b.classList.toggle("on", b.dataset.tf === p.interval);
+    });
+    $("#ddtype"+id)?.classList.toggle("hidden",TD.isForex(p.sym,p.cls));
+  }
+
+  function setPaneStatus(id, text, cls) {
+    const el = $("#st" + id);
+    el.textContent = text || "";
+    el.className = "pane-status" + (cls ? " " + cls : "");
+  }
+
+  function updatePaneHead(id) {
+    const p = state.panes[id];
+    $("#sym" + id).textContent = p.sym || "—";
+    $("#name" + id).textContent = (p.name || "") + (p.currency ? " · " + p.currency : "");
+  }
+
+  // ── indicateurs ───────────────────────────────────────────────
+  function closeIndDropdowns() {
+    ["A", "B"].forEach(pid => {
+      const p = state.panes[pid];
+      if (!p) return;
+      if (p.dd) {
+        p.dd.list.classList.add("hidden");
+        p.dd.btn.classList.remove("open");
+      }
+      if (p.dtypeDD) {
+        p.dtypeDD.list.classList.add("hidden");
+        p.dtypeDD.btn.classList.remove("open");
+      }
+    });
+  }
+
+  function indicatorConfig(cfg, inputs, style, id) {
+    // VOL est un indicateur NATIF : ses calcParams sont des nombres (5,10,20).
+    // Lui passer ceux des scripts Pine ([{},{}]) donnait « MA[object Object] »
+    // et aucune moyenne de volume tracée.
+    if (cfg.name === "VOL") return { name: "VOL" };
+    // KLineChart dimensionne l'axe d'un indicateur avec un pas de
+    // 10^-precision. Les scripts Pine déclarent 2 décimales : beaucoup trop
+    // peu pour les paires cotées en BTC (MACD ~0,0002), ce qui étirait
+    // l'axe à ±0,05 et aplatissait la courbe. On prend au moins une décimale
+    // de plus que la précision de prix du symbole.
+    const p = state.panes[id];
+    const digits = p && (TD.isForex(p.sym, p.cls) ? 5
+      : /^[A-Z]{3,6}BTC$/.test(p.sym || "") ? 4 : 2);
+    const precision = Math.max(Number.isFinite(cfg.precision) ? cfg.precision : 2,
+      digits + 1);
+    return {
+      name: cfg.name,
+      calcParams: [inputs, style],
+      styles: { __pineOverrides: style },
+      precision
+    };
+  }
+
+  function toggleIndicator(id, cfg, params, style) {
+    const p = state.panes[id];
+    const cp = params || p.indParams[cfg.name] || {};
+    const st = style || p.indStyles[cfg.name] || {};
+    if (p.indicators.has(cfg.name)) {
+      if (p.indPane[cfg.name]) p.chart.removeIndicator(p.indPane[cfg.name], cfg.name);
+      delete p.indPane[cfg.name];
+      removeIndicatorControls(id, cfg.name);
+      p.indicators.delete(cfg.name);
+    } else {
+      let paneId;
+      if (cfg.main) {
+        // Tracé SUR le panneau bougies (v9 : l'id du panneau est explicite ;
+        // isStack=true pour empiler sans écraser les autres indicateurs).
+        paneId = p.chart.createIndicator(
+          indicatorConfig(cfg, cp, st, id), true, { id: "candle_pane" });
+      } else {
+        // Panneau oscillateur dédié (nouveau panneau, auto-supprimé s'il
+        // redevient vide — removeIndicator).
+        paneId = p.chart.createIndicator(indicatorConfig(cfg, cp, st, id), true);
+        // Panneau oscillateur plus haut : le tooltip ne recouvre pas la courbe.
+        if (paneId) {
+          try { p.chart.setPaneOptions({ id: paneId, height: 160 }); }
+          catch (e) {}
+        }
+      }
+      p.indPane[cfg.name] = paneId;
+      p.indicators.add(cfg.name);
+      addIndicatorControls(id, cfg.name);
+    }
+    p.chips[cfg.name].classList.toggle("on", p.indicators.has(cfg.name));
+    // badge du bouton : nombre d'indicateurs actifs sur ce panneau
+    p.dd.badge.textContent = p.indicators.size;
+    p.dd.badge.classList.toggle("hidden", p.indicators.size === 0);
+    saveLayoutSoon();
+  }
+
+  function applyIndicators(id, names, paramsMap, stylesMap) {
+    const p = state.panes[id];
+    INDICATORS.forEach(cfg => {
+      const want = (names || []).includes(cfg.name);
+      const has = p.indicators.has(cfg.name);
+      if (want !== has) toggleIndicator(id, cfg,
+        paramsMap && paramsMap[cfg.name], stylesMap && stylesMap[cfg.name]);
+    });
+  }
+
+  // ── nombre de charts (1 ou 2) ─────────────────────────────────
+  function paneIds() {
+    return state.view === "2" ? ["A", "B"] : ["A"];
+  }
+
+  // Échelle par défaut : 85 % du bar space natif (≈ +18 % de bougies visibles).
+  // Espace « futur » à droite : réglable dans les préférences (Right space).
+  // Par défaut 20 % de la largeur du chart ; persisté par drawings.js dans
+  // localStorage.tradeit.params.rightSpace.
+  const BAR_FACTOR = 0.85;
+  // Marge verticale du panneau prix : KLineChart met 20/10 % par défaut, ce
+  // qui étire les bougies quand peu de barres sont visibles (ex. 1D en 1h).
+  // Au-delà de 100 %, l'API attend des PIXELS (elle divise par la hauteur du
+  // panneau) : on exprime donc la marge en multiples de cette hauteur.
+  const PRICE_GAP = { top: 0.35, bottom: 0.2 };
+
+  function applyPriceGap(id) {
+    const p = state.panes[id];
+    if (!p || !p.chart) return;
+    try {
+      const pane = p.chart.getDrawPaneById("candle_pane");
+      if (!pane) return;
+      const h = pane.getYAxisWidget().getBounding().height
+        || p.chart.getContainer().clientHeight || 400;
+      pane.setOptions({ gap: { top: PRICE_GAP.top * h, bottom: PRICE_GAP.bottom * h } });
+      const ax = pane.getAxisComponent();
+      if (ax && ax.buildTicks) ax.buildTicks(true);
+    } catch (e) {}
+  }
+  let futureRatio = 0.20;
+  const futureMargin = chart => {
+    const el = chart.getContainer();
+    const w = (el && (el.clientWidth || Math.round(el.getBoundingClientRect().width)))
+      || chart.getSize().width || 800;
+    return Math.round(w * futureRatio);
+  };
+
+  // Dernier zoom choisi, mémorisé PAR SYMBOLE (localStorage).
+  const ZOOM_KEY = "tradeit.zoom";
+  let zoomMap = (() => {
+    try {
+      const o = JSON.parse(localStorage.getItem(ZOOM_KEY) || "null");
+      return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+    } catch (e) { return {}; }
+  })();
+  function saveZoom(sym, barSpace) {
+    if (!sym || !Number.isFinite(barSpace) || barSpace <= 0) return;
+    zoomMap[sym] = barSpace;
+    try { localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMap)); } catch (e) {}
+  }
+
+  /** Réapplique le dimensionnement prédéfini (= bouton Reset) et le mémorise. */
+  function applyDefaultZoom(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    clearActiveRange(id);
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);   // poignées fantômes
+    const c = p.chart;
+    if (p.baseBarSpace === null) p.baseBarSpace = c.getBarSpace() * BAR_FACTOR;
+    c.setBarSpace(p.baseBarSpace);
+    c.setOffsetRightDistance(futureMargin(c));
+    saveZoom(p.sym, p.baseBarSpace);
+  }
+
+  /** Recadre TOUTES les bougies dans 80 % de la largeur utile, en laissant
+      20 % de vide à droite (marge « futur »). */
+  function autoFill(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    clearActiveRange(id);
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);   // poignées fantômes
+    const c = p.chart, data = c.getDataList();
+    if (!data.length) return;
+    const totalW = c.getContainer().clientWidth || c.getSize().width || 800;
+    let axisW = 72;
+    try {
+      const yw = c.getDrawPaneById("candle_pane").getYAxisWidget();
+      if (yw && yw.getBounding().width) axisW = yw.getBounding().width;
+    } catch (e) {}
+    const usable = Math.max(1, totalW - axisW);
+    // KLineChart ignore les valeurs hors de [1, 50] : on borne nous-mêmes.
+    const space = Math.max(1, Math.min(50, usable * 0.8 / data.length));
+    c.setBarSpace(space);
+    // Toujours 20 % de vide à droite, même si toutes les bougies ne tiennent pas.
+    c.setOffsetRightDistance(usable * 0.2);
+    try { c.scrollToRealTime(); }
+    catch (e) { c.scrollToDataIndex(data.length - 1); }
+    saveZoom(p.sym, space);
+    msg("Toutes les bougies affichées — 20 % d'espace à droite.");
+  }
+
+  /** Restaure le zoom mémorisé pour le symbole chargé (ou le défaut). */
+  function restoreZoom(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    if (p.baseBarSpace === null) p.baseBarSpace = p.chart.getBarSpace() * BAR_FACTOR;
+    const saved = zoomMap[p.sym];
+    p.chart.setBarSpace(Number.isFinite(saved) && saved > 0 ? saved : p.baseBarSpace);
+  }
+
+  /** Zoom par bloc de 50 bougies : on ajuste le bar space pour que le nombre
+      de bougies visibles varie de ±50, sans toucher à la marge droite. */
+  function zoomByCandles(id, delta) {
+    const p = state.panes[id];
+    if (!p) return;
+    clearActiveRange(id);
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);   // poignées fantômes
+    const c = p.chart, v = c.getVisibleRange();
+    const visible = Math.max(1, v.to - v.from + 1);
+    const target = Math.max(10, visible + delta);
+    const space = Math.max(0.1, c.getBarSpace() * visible / target);
+    c.setBarSpace(space);
+    c.setOffsetRightDistance(futureMargin(c));
+    saveZoom(p.sym, space);
+  }
+
+  // Plages temporelles rapides (jours ; null = toute l'histoire) et timeframe
+  // associé : 30 = 30m, H = 1h, h = 4h, d = journalier, w = hebdo, m = mensuel.
+  const RANGES = [
+    ["1D", 1, "30"], ["3D", 3, "H"], ["1W", 7, "H"], ["1M", 30, "h"],
+    ["3M", 90, "h"], ["6M", 182, "d"], ["1Y", 365, "d"],
+    ["3Y", 1095, "d"], ["5Y", 1825, "w"], ["All", null, "m"]
+  ];
+  // Vide à droite exprimé en jours de données (ajoutés à la plage visible).
+  const RANGE_EXTRA_DAYS = {
+    1: 0, 3: 1, 7: 2, 30: 7, 90: 14, 182: 30,
+    365: 45, 1095: 100, 1825: 200, all: 300
+  };
+  const BARS_PER_DAY = {
+    "15m": 96, "30m": 48, "1h": 36, "4h": 6, "1d": 1,
+    "1wk": 1 / 7, "1w": 1 / 7, "1mo": 1 / 30, "1M": 1 / 30
+  };
+
+  /** Surbrillance du bouton de plage actif (1D…All). */
+  function setActiveRange(id, days) {
+    const key = days === null || days === undefined ? "all" : String(days);
+    document.querySelectorAll("#ranges" + id + " .range-btn").forEach(b =>
+      b.classList.toggle("on", b.dataset.days === key));
+  }
+  function clearActiveRange(id) { setActiveRange(id, NaN); }
+
+  function tfForRange(id, kind) {
+    const crypto = state.panes[id].cls === "crypto";
+    return kind === "30" ? "30m" : kind === "H" ? "1h" : kind === "h" ? "4h" : kind === "d" ? "1d"
+      : kind === "w" ? (crypto ? "1w" : "1wk")
+      : (crypto ? "1M" : "1mo");
+  }
+
+  /** Choisit la plage : change le timeframe si besoin puis cale le zoom. */
+  /** Protège le zoom réglé par un bouton de plage contre le callback
+      onDataReady, qui sinon réapplique le zoom mémorisé et la marge par défaut. */
+  function lockRangeZoom(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    p.rangeLock = true;
+    // Chargement paramétré (TradingView/Alpha Vantage) : onDataReady peut
+    // arriver après plusieurs secondes — le verrou doit couvrir ce délai.
+    setTimeout(() => { if (state.panes[id] === p) p.rangeLock = false; }, 5000);
+  }
+
+  function applyRange(id, days, kind) {
+    const p = state.panes[id];
+    if (!p) return;
+    setActiveRange(id, days);
+    const tf = tfForRange(id, kind);
+    lockRangeZoom(id);
+    if (p.interval !== tf) {
+      p.interval = tf;
+      updateTfSelect(id);
+      saveLayoutSoon();
+      p.pendingRange = days;
+      p.pendingRangeAll = days === null;   // « All » : days vaut null
+      loadPane(id);
+      return;
+    }
+    applyRangeZoom(id, days);
+  }
+
+  /** Ajuste le zoom pour afficher exactement la plage demandée, avec une
+      largeur de bougie plafonnée à ~10,6 px (plus fine s'il y a plus de
+      bougies) — règle validée sur 1D/3D/1W, généralisée à toutes les plages. */
+  function applyRangeZoom(id, days) {
+    const p = state.panes[id];
+    if (!p) return;
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);   // poignées fantômes
+    const c = p.chart, data = c.getDataList();
+    if (!data.length) return;
+    const last = data.length - 1;
+    let from = 0, reserve = 0;
+    if ((days === 1 || days === 3 || days === 7) && p.interval === "1h") {
+      from = Math.max(0, last - (36 * days - 1));   // 36 bougies par jour
+      reserve = 1;   // KLineChart garde une bougie avant la 1ʳᵉ visible
+    } else if (days !== null) {
+      const cutoff = data[last].timestamp - days * 86400000;
+      while (from < last && data[from].timestamp < cutoff) from++;
+    }
+    const count = Math.max(1, data.length - from - reserve);
+    const totalW = c.getContainer().clientWidth || c.getSize().width || 800;
+    let axisW = 72;
+    try {
+      const yw = c.getDrawPaneById("candle_pane").getYAxisWidget();
+      if (yw && yw.getBounding().width) axisW = yw.getBounding().width;
+    } catch (e) {}
+    // La largeur est calculée sur les bougies visibles + le vide demandé ;
+    // la marge droite en est le reliquat (au moins les jours ajoutés).
+    const extraDays = RANGE_EXTRA_DAYS[days === null ? "all" : days] || 0;
+    const extraBars = Math.round(extraDays * (BARS_PER_DAY[p.interval] || 1));
+    const space = Math.max(1, Math.min(10.6, (totalW - axisW) / (count + extraBars)));
+    const margin = Math.max(0, totalW - axisW - count * space);
+    c.setBarSpace(space);
+    c.setOffsetRightDistance(margin);
+    try { c.scrollToRealTime(); } catch (e) { c.scrollToDataIndex(data.length - 1); }
+    saveZoom(p.sym, space);
+  }
+
+  /** Commit groupé de la géométrie des charts visibles : un seul resize()
+      et une seule marge recalculée par changement de taille. Les appels
+      redondants (messages, chargement, vue, resize, panneaux) passent par
+      scheduleGeometry() et se fondent dans la même frame. */
+  function commitChartGeometry() {
+    paneIds().forEach(id => {
+      const p = state.panes[id];
+      if (!p || !p.chart) return;
+      const el = p.chart.getContainer();
+      const w = el && el.clientWidth, h = el && el.clientHeight;
+      if (!w || !h) return;   // panneau révélé pas encore mesuré : on retentera
+      const prev = p._geomSig;
+      const widthChanged = !prev || prev.w !== w;
+      const heightChanged = !prev || prev.h !== h;
+      p._geomSig = { w, h };
+      if (widthChanged || heightChanged) {
+        try { p.chart.resize(); } catch (e) {}
+        if (heightChanged) applyPriceGap(id);   // marge verticale exprimée en pixels
+        if (widthChanged) {
+          // la marge « futur » reste proportionnelle à la largeur disponible
+          try { p.chart.setOffsetRightDistance(futureMargin(p.chart)); } catch (e) {}
+        }
+        positionIndicatorControls(id);
+      }
+    });
+  }
+
+  /** Changement de vue : commit immédiat (le panneau révélé doit être
+      dimensionné avant le premier rendu) puis un seul au frame suivant pour
+      le cas Firefox où la taille n'est pas encore connue. */
+  function resizeVisibleCharts() {
+    commitChartGeometry();
+    scheduleGeometry();
+  }
+
+  /** Un seul bouton : « + » en vue 1 chart, « − » en vue 2 charts. */
+  function updateViewButton() {
+    const b = $("#btn-view");
+    if (!b) return;
+    b.textContent = state.view === "1" ? "+" : "−";
+    b.title = state.view === "1" ? "Show 2 charts" : "Show 1 chart";
+  }
+
+  /** Deux panneaux sur le même symbole (timeframes indépendants). */
+  function updateSyncButton() {
+    const b = $("#btn-sync");
+    if (!b) return;
+    b.classList.toggle("on", state.sameSym);
+    b.title = state.sameSym
+      ? "Same symbol on both charts — click to unlink"
+      : "Same symbol on both charts — sync crosshairs";
+  }
+
+  function copySymbolTo(id, src) {
+    const p = state.panes[id];
+    if (!p || !src || !src.sym) return;
+    p.sym = src.sym; p.cls = src.cls; p.name = src.name; p.currency = src.currency;
+    prepareFirstRange(id);
+    updatePaneHead(id);
+    TDRAW.cancel(id);
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);
+    loadPane(id);
+    TDRAW.focus(id);
+  }
+
+  function setSameSym(on) {
+    state.sameSym = !!on;
+    updateSyncButton();
+    if (state.sameSym) {
+      if (state.view !== "2") setView("2");
+      const a = state.panes.A, b = state.panes.B;
+      if (a && b && a.sym && (b.sym !== a.sym || b.cls !== a.cls)) copySymbolTo("B", a);
+    }
+    saveLayoutSoon();
+  }
+
+  /** Crosshair lié entre A et B : on aligne par timestamp, pas par pixel
+      (les bar spaces et les timeframes diffèrent).
+      Les mousemove arrivent jusqu'à 120 Hz : on ne garde que le dernier et on
+      applique une seule synchro par frame. `notInvalidate` empêche KLineChart
+      de redessiner le chart destination dès le setCrosshair ; on ne déclenche
+      ensuite qu'un seul redessin, et seulement si la position a changé. */
+  let crossRaf = 0;
+  let crossPending = null;
+  const crossLast = { A: "", B: "" };
+
+  function applyCrosshairSync(pending) {
+    if (!state.sameSym || state.view !== "2" || state.syncingCrosshair) return;
+    const { id, dataIndex } = pending;
+    const src = state.panes[id], otherId = id === "A" ? "B" : "A";
+    const dst = state.panes[otherId];
+    if (!src || !dst || !dst.chart) return;
+    const srcBar = src.chart.getDataList()[dataIndex];
+    const dstData = dst.chart.getDataList();
+    if (!srcBar || !dstData.length) return;
+    const ts = srcBar.timestamp;
+    let lo = 0, hi = dstData.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (dstData[mid].timestamp < ts) lo = mid + 1; else hi = mid;
+    }
+    if (lo > 0 && Math.abs(dstData[lo - 1].timestamp - ts) < Math.abs(dstData[lo].timestamp - ts)) lo--;
+    const x = dst.chart.getChartStore().getTimeScaleStore().dataIndexToCoordinate(lo);
+    if (!Number.isFinite(x)) return;
+    // Même barre, même pixel, mêmes données/zoom → rien à redessiner.
+    const key = [otherId, lo, Math.round(x * 2) / 2, dstData.length,
+      dst.chart.getBarSpace()].join("|");
+    if (key === crossLast[otherId]) return;
+    crossLast[otherId] = key;
+    state.syncingCrosshair = true;
+    try {
+      const tip = dst.chart.getChartStore().getTooltipStore();
+      tip.setCrosshair({ x, y: tip.getCrosshair().y, paneId: "candle_pane" },
+        { notInvalidate: true, notExecuteAction: true });
+      dst.chart.updatePane(1);
+    } catch (e) {} finally { state.syncingCrosshair = false; }
+  }
+
+  function onCrosshairChange(id, ch) {
+    if (!state.sameSym || state.view !== "2" || state.syncingCrosshair) return;
+    if (!ch || !Number.isFinite(ch.dataIndex)) return;
+    crossPending = { id, dataIndex: ch.dataIndex };
+    if (crossRaf) return;
+    crossRaf = requestAnimationFrame(() => {
+      crossRaf = 0;
+      const pending = crossPending;
+      crossPending = null;
+      if (pending) applyCrosshairSync(pending);
+    });
+  }
+
+  function setView(v) {
+    const view = (v === "2") ? "2" : "1";
+    $("#paneB").classList.toggle("hidden", view === "1");
+    $("#results").classList.add("hidden");   // dropdown de recherche fermé (layout changé)
+    if (state.view === view) { updateViewButton(); resizeVisibleCharts(); return; }
+    state.view = view;
+    updateViewButton();
+    // A change de largeur ; B vient d'être révélé (son chart a pu être
+    // initialisé masqué) → redimensionne les charts visibles seulement.
+    resizeVisibleCharts();
+    renderWatchlist(true);
+    saveLayoutSoon();
+  }
+
+  /** Échelle de prix d'un chart : normale → log → pourcentage (YAxisType). */
+  const SCALES = ["normal", "log", "percentage"];
+  const SCALE_LABEL = { normal: "S", log: "L", percentage: "%" };
+  const SCALE_TITLE = {
+    normal: "Standard price scale — click: logarithmic",
+    log: "Logarithmic scale — click: percentage",
+    percentage: "Percentage scale — click: standard"
+  };
+
+  function setScale(id, scale) {
+    const p = state.panes[id];
+    if (!p) return;
+    const value = SCALES.includes(scale) ? scale : "normal";
+    p.scale = value;
+    p.chart.setStyles({ yAxis: { type: value } });   // fusion profonde (grille conservée)
+    const b = $("#scale" + id);
+    if (b) {
+      b.textContent = SCALE_LABEL[value];   // le mode actif, pas la prochaine action
+      b.title = SCALE_TITLE[value];
+    }
+    saveLayoutSoon();
+  }
+
+  function cycleScale(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    setScale(id, SCALES[(SCALES.indexOf(p.scale) + 1) % SCALES.length]);
+  }
+
+  /** Type d'affichage de la figure principale : bougies pleines/creuses,
+      barres OHLC, ligne.
+      KLineChart n'a pas de type « line » : on utilise « area » avec un fond
+      transparent, ce qui donne une simple courbe (close). */
+  const DTYPES = ["candle_solid", "candle_up_stroke", "ohlc", "area"];
+  const DTYPE_LABEL = {
+    candle_solid: "Candles", candle_up_stroke: "Hollow Candles",
+    ohlc: "Bars", area: "Line"
+  };
+
+  /** Bouton-icône unique (monochrome) qui ouvre la liste des types de figure.
+      Le select caché reste la source de vérité : layout, setChartType et tests. */
+  function setupDTypeDropdown(id) {
+    const btn = $("#dtype-btn" + id);
+    const list = $("#dtype-list" + id);
+    if (!btn || !list) return;
+    const p = state.panes[id];
+    if (p) p.dtypeDD = { btn, list };
+    DTYPES.forEach(type => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "dtype-item";
+      b.textContent = DTYPE_LABEL[type];
+      b.dataset.type = type;
+      b.classList.toggle("on", type === (p ? p.dtype : "candle_solid"));
+      b.addEventListener("click", ev => {
+        ev.stopPropagation();
+        closeIndDropdowns();
+        const sel = $("#dtype" + id);
+        sel.value = type;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      list.appendChild(b);
+    });
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const willOpen = list.classList.contains("hidden");
+      closeIndDropdowns();   // ferme indicateurs ET l'autre liste de type
+      if (willOpen) {
+        list.classList.remove("hidden");
+        btn.classList.add("open");
+      }
+    });
+  }
+
+  function setChartType(id, type, noSave) {
+    const p = state.panes[id];
+    if (!p || !DTYPES.includes(type)) return;
+    p.dtype = type;
+    if (TD.isForex(p.sym,p.cls)) type = "area";
+    if (type === "area") {
+      p.chart.setStyles({ candle: {
+        type: "area",
+        area: {
+          value: "close", smooth: false, lineColor: "#e1d8cf", lineSize: 2,
+          backgroundColor: [
+            { offset: 0, color: "rgba(225,216,207,0)" },
+            { offset: 1, color: "rgba(225,216,207,0)" }
+          ],
+          point: { show: false }
+        }
+      } });
+    } else {
+      p.chart.setStyles({ candle: { type } });
+    }
+    const sel = $("#dtype" + id);
+    if (sel) sel.value = type;
+    const list = $("#dtype-list" + id);
+    if (list) [...list.children].forEach(b => b.classList.toggle("on", b.dataset.type === type));
+    if (!noSave) saveLayoutSoon();
+  }
+
+  // ── chargement des données ────────────────────────────────────
+  /** Nouveau symbole : première vue en 1 an (bougies journalières). */
+  function prepareFirstRange(id) {
+    const p = state.panes[id];
+    if (!p) return;
+    p.interval = "1d";
+    updateTfSelect(id);
+    p.pendingRange = 365;
+    p.pendingRangeAll = false;
+    setActiveRange(id, 365);
+    lockRangeZoom(id);
+  }
+
+  /** Précision d'affichage : KLineChart utilise 2 décimales par défaut,
+      trop peu pour une paire cotée en BTC (~0,028). On passe à 4 décimales
+      (+2) pour ETHBTC/LTCBTC/XRPBTC ; volume inchangé. */
+  function applyPricePrecision(id, sym) {
+    const cls = state.panes[id] && state.panes[id].cls;
+    const digits = TD.isForex(sym, cls) ? 5
+      : /^[A-Z]{3,6}BTC$/.test(sym || "") ? 4 : 2;
+    state.panes[id].chart.setPriceVolumePrecision(digits, 1);
+  }
+  function cryptoCurrency(sym) {
+    return TD.isBitstamp(sym) ? (sym.endsWith("BTC") ? "BTC" : "USD")
+                              : "USDT";
+  }
+
+  let propagatingSymbol = false;
+  function setSymbol(id, sym, name, cls) {
+    if (state.sameSym && !propagatingSymbol) {
+      const other = id === "A" ? "B" : "A";
+      propagatingSymbol = true;
+      try { setSymbol(other, sym, name, cls); } finally { propagatingSymbol = false; }
+    }
+    const p = state.panes[id];
+    if (p.sym === sym && p.cls === cls) { loadPane(id); return; }
+    p.fallback?.remove(); p.fallback=null;
+    if (p.sym && p.sym!==sym) { TDRAW.cancel(id); p.chart.clearData(); p.meta=null; }
+    p.sym = sym;
+    p.cls = cls || (TD.isCrypto(sym) ? "crypto" : TD.isIndex(sym) ? "index"
+      : TD.isForex(sym) ? "forex" : "stock");
+    p.name = name || sym;
+    p.currency = p.cls === "crypto" ? cryptoCurrency(sym) : "";
+    applyPricePrecision(id, sym);
+    prepareFirstRange(id);
+    updatePaneHead(id);
+    TDRAW.cancel(id);                        // les dessins du symbole précédent n'ont plus de sens
+    if (TDRAW.clearEventState) TDRAW.clearEventState(id);   // poignées fantômes
+    loadPane(id);
+    saveLayoutSoon();
+    renderWatchlist(true);                   // la ligne mise à jour est re-rendue
+  }
+
+  /** « Afficher le graphique » — clic sur le nom (watchlist) ou sur la
+      ligne de recherche :
+      - si la valeur est déjà dans un panneau VISIBLE → ce panneau est
+        simplement focalisé ;
+      - sinon → chargement dans le panneau focalisé (toujours A en vue
+        « 1 chart » ; le dernier cliqué en vue « 2 charts »). */
+  function showValue(sym, name, cls) {
+    const vis = paneIds().filter(pid => state.panes[pid].sym === sym);
+    if (vis.length) { TDRAW.focus(vis[0]); return; }
+    let pid = TDRAW.getFocus();
+    if (!paneIds().includes(pid)) pid = "A";
+    setSymbol(pid, sym, name, cls);
+    TDRAW.focus(pid);
+  }
+
+  function stockWidget(p) {
+    const sym=p.sym;
+    if (TD.isCrypto(sym,p.cls)||TD.isForex(sym,p.cls)||navigator.onLine===false) return false;
+    const cfg=window.TradeItStockWidget?.config(sym,p.interval,document.documentElement.classList.contains("theme-light"));
+    if(!cfg)return false;
+    if(p.fallback?.dataset.src===cfg.embed)return true;
+    p.fallback?.remove();
+    const box=document.createElement("div"); box.className="stock-chart-fallback"; box.dataset.src=cfg.embed;
+    const frame=document.createElement("iframe"); frame.title=sym+" market chart from TradingView";
+    // allow-same-origin applies solely to the fixed external widget origin;
+    // never host a vendor-loader frame on the same origin as local app data.
+    frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+    frame.referrerPolicy="no-referrer"; frame.src=cfg.embed;
+    const bar=document.createElement("div");
+    const link=document.createElement("a"); link.href=cfg.link; link.target="_blank"; link.rel="noopener noreferrer"; link.textContent="Open chart on TradingView";
+    const btn=document.createElement("button"); btn.type="button"; btn.textContent="Data settings";
+    btn.title="Set a data key for TradeIt’s native stock tools";
+    btn.onclick=()=>document.getElementById("btn-data-settings")?.click();
+    bar.append(link,btn);box.append(frame,bar);p.el.parentElement.append(box);p.fallback=box;return true;
+  }
+
+  async function loadPane(id) {
+    const p = state.panes[id];
+    if (!p.sym) return;
+    // Garde de génération : un changement de TF/symbole PENDANT un fetch
+    // ne supprime plus le chargement (ancien bug : le 2e changement
+    // était ignoré → le chart gardait les données du TF précédent,
+    // donc les dessins du nouveau TF ne s'affichaient pas avant le
+    // prochain rafraîchissement). La réponse d'un chargement
+    // supplanté est simplement jetée.
+    const seq = (p.loadSeq = (p.loadSeq || 0) + 1);
+    p.loading = true;
+    setPaneStatus(id, "loading…");
+    if (!TD.isCrypto(p.sym,p.cls) && !TD.isForex(p.sym,p.cls) && !TD.alphaKey() && stockWidget(p)) {
+      setPaneStatus(id,"TradingView chart");
+      p.loading=false; return;
+    }
+    try {
+      // Une source amont lente ou un timeout nginx peut faire échouer UNE
+      // requête : on réessaie une fois avant d'afficher une erreur, sans
+      // demander à l'utilisateur de changer de symbole ou de recharger.
+      let loaded = null, lastError = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          loaded = await TD.loadCandles(p.sym, p.cls, p.interval);
+          break;
+        } catch (e) {
+          lastError = e;
+          if (attempt || seq !== p.loadSeq) break;
+          setPaneStatus(id, "retry…");
+          await new Promise(r => setTimeout(r, 700));
+          if (seq !== p.loadSeq) return;
+        }
+      }
+      if (!loaded) throw lastError;
+      if (seq !== p.loadSeq) return;     // supplanté : un chargement plus récent est en cours
+      p.fallback?.remove(); p.fallback = null;
+      const { meta, bars } = loaded;
+      p.meta = meta;
+      if (meta.currency) { p.currency=meta.currency; updatePaneHead(id); }
+      p.chart.applyNewData(bars);
+      // Réapplique le type d'affichage après chaque chargement de bougies :
+      // un changement de plage/TF ne doit jamais faire basculer Candles ↔ Bars.
+      if (p.dtype) setChartType(id, p.dtype, true);
+      p.chart.setOffsetRightDistance(futureMargin(p.chart));
+      // Le panneau a pu être masqué à l'initialisation (vue « 2 charts »
+      // restaurée au démarrage) : sans ce redraw, B reste vide sous Firefox.
+      if (!document.getElementById("pane" + id).classList.contains("hidden"))
+        scheduleGeometry();
+      if (p.pendingRange != null || p.pendingRangeAll) {
+        const days = p.pendingRange;
+        p.pendingRange = null;
+        p.pendingRangeAll = false;
+        applyRangeZoom(id, days);
+      }
+      p.meta = meta;
+      const when = meta.referenceOnly && meta.asOf ? new Date(meta.asOf * 1000).toISOString().slice(0,10) : TD.tsFr(meta.asOf);
+      setPaneStatus(id, meta.source + (when ? " · "+when : ""));
+      state.lastUpdate = Date.now();
+      stamp();
+      await loadDrawings(id);
+      if (seq !== p.loadSeq) return;
+    } catch (e) {
+      if (seq !== p.loadSeq) return;
+      if (stockWidget(p)) { setPaneStatus(id,"TradingView chart"); p.loading = false; return; }
+      let text = TD.isForex(p.sym,p.cls) ? "No reference rates for this currency pair. Try EUR/CHF or USD/CHF." : "Market data unavailable";
+      if (/Failed to fetch|NetworkError/i.test(text)) {
+        text = "❌ Market data unavailable. Check your connection and try Refresh.";
+      }
+      setPaneStatus(id, text, "err");
+      msg(text, "err");
+    }
+    p.loading = false;
+  }
+
+  async function loadDrawings(id) {
+    const p = state.panes[id];
+    if (!p.sym) return;
+    const key = p.sym + "|" + p.interval;
+    // Fichier valeur du symbole (cache mémoire → pas de re-fetch au
+    // changement de TF). Premier chargement : fichier nouveau, sinon
+    // migration depuis les anciens <SYM>__<TF>.json.
+    let vf = state.valueCache[p.sym];
+    if (!vf) {
+      vf = await TD.loadValueFile(p.sym);
+      if (!vf) vf = await TD.migrateValueFile(p.sym, p.cls);
+      state.valueCache[p.sym] = vf;
+    }
+    // Dessins PARTAGÉS entre tous les TF (choix 12/11/2026) : clé « * ».
+    // Migration des fichiers legacy (dessins par <TF>) → « * » à la
+    // première lecture, puis réécriture du fichier.
+    if (vf && vf.tf) {
+      const realKeys = Object.keys(vf.tf).filter(k => k !== "*");
+      if (!vf.tf["*"] && realKeys.some(k => (vf.tf[k] || []).length > 0)) {
+        const merged = [];
+        const seen = new Set();
+        realKeys.forEach(k => (vf.tf[k] || []).forEach(d => {
+          if (d && d.id && !seen.has(d.id)) { seen.add(d.id); merged.push(d); }
+        }));
+        vf.tf = { "*": merged };
+        TD.saveValueFile(p.sym, vf).catch(() => null);
+      }
+    }
+    // Garde : symbole ou TF changé pendant le fetch → le chart a déjà
+    // été (re)chargé, on ne l'écrase pas avec les dessins d'avant.
+    if (p.sym + "|" + p.interval !== key) return;
+    const arr = ((vf && vf.tf) || {})["*"] || [];
+    TDRAW.apply(p.chart, arr, id);
+  }
+
+  // ── persistance ───────────────────────────────────────────────
+  let wlTimer = null, layoutTimer = null;
+
+  function saveWatchlistSoon() {
+    if (wlTimer) clearTimeout(wlTimer);
+    wlTimer = setTimeout(saveWatchlistNow, 600);
+  }
+  const watchCollection=()=>({lists:state.watchlists,listNames:state.watchNames,grouping:state.watchMeta,active:state.wlActive});
+  async function persistWatchCollection(data) {
+    const content=JSON.stringify({symbols:data.lists[0],...data,updated:new Date().toISOString()});
+    const r=await TD.postSave("watchlist.json",content).catch(()=>null);
+    if(!r?.ok)throw Error("Could not save the watchlists on this device. Check available browser storage.");
+  }
+  function saveWatchlistNow() {
+    return persistWatchCollection(watchCollection()).catch(e=>msg(e.message,"warn"));
+  }
+  function mountWatchCollection(data){
+    state.watchlists=data.lists;state.watchNames=data.listNames;state.watchMeta=data.grouping;
+    state.wlActive=data.active;state.watchlist=data.lists[data.active];
+    state.foldedGroups=data.lists.map(()=>new Set());
+  }
+
+  // Préférences d'interface (couleurs outils/bougies, thème, style de dessin)
+  // — fichier serveur, donc conservation même après nettoyage du navigateur.
+  let prefsTimer = null;
+  function savePrefsSoon() {
+    if (prefsTimer) clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(async () => {
+      const r = await TD.postSave("prefs.json",
+        JSON.stringify(TDRAW.getPrefs(), null, 2)).catch(() => null);
+      if (!r || !r.ok) msg("⚠ cannot save preferences (save server 8805 down?)", "warn");
+    }, 600);
+  }
+
+  function saveLayoutSoon() {
+    if (layoutTimer) clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(saveLayoutNow, 800);
+  }
+  async function saveLayoutNow() {
+    const content = JSON.stringify({
+      panes: ["A", "B"].map(id => {
+        const p = state.panes[id];
+        return { sym: p.sym, interval: p.interval, scale: p.scale, dtype: p.dtype,
+                 indicators: Array.from(p.indicators),
+                 params: Object.keys(p.indParams || {}).length ? p.indParams : undefined,
+                 styles: Object.keys(p.indStyles || {}).length ? p.indStyles : undefined };
+      }),
+      auto: state.auto,
+      view: state.view,
+      sameSym: state.sameSym
+    }, null, 2);
+    await TD.postSave("layout.json", content).catch(() => null);
+  }
+
+  /** Dessins → fichier valeur du symbole (UN FICHIER PAR SYMBOLE :
+      dessins PARTAGÉS entre tous les TF, clé « * », + notes),
+      écriture IMMÉDIATE sur 8805. */
+  window.TD.saveDrawingsNow = async function(paneId) {
+    const p = state.panes[paneId];
+    if (!p || !p.sym) return;
+    const arr = TDRAW.serialize(p.chart);
+    const vf = state.valueCache[p.sym]
+      || (state.valueCache[p.sym] = TD.emptyValueFile(p.sym));
+    vf.tf = { "*": arr };
+    const r = await TD.saveValueFile(p.sym, vf).catch(() => null);
+    if (!r || !r.ok) msg("⚠ cannot save drawings (save server 8805 down?)", "warn");
+  };
+
+  // ── thème clair/sombre des charts (les couleurs DOM sont dans styles.css)
+  const CHART_THEME_DARK = {
+    grid: { horizontal: { color: "#363c4a" }, vertical: { color: "#363c4a" } },
+    candle: {
+      priceMark: { high: { color: "#929aa5" }, low: { color: "#929aa5" } },
+      tooltip: {
+        rect: { color: "rgba(10,10,10,.6)", borderColor: "rgba(10,10,10,.6)" },
+        text: { color: "#929aa5" }
+      }
+    },
+    indicator: { tooltip: { text: { color: "#929aa5" } } },
+    xAxis: { axisLine: { color: "#333333" }, tickText: { color: "#929aa5" }, tickLine: { color: "#333333" } },
+    yAxis: { axisLine: { color: "#333333" }, tickText: { color: "#929aa5" }, tickLine: { color: "#333333" } },
+    separator: { color: "#333333" },
+    crosshair: {
+      horizontal: { line: { color: "#929aa5" }, text: { borderColor: "#373a40", backgroundColor: "#373a40", color: "#d1d4dc" } },
+      vertical: { line: { color: "#929aa5" }, text: { borderColor: "#373a40", backgroundColor: "#373a40", color: "#d1d4dc" } }
+    }
+  };
+  const CHART_THEME_LIGHT = {
+    grid: { horizontal: { color: "#b9c0ca" }, vertical: { color: "#b9c0ca" } },
+    candle: {
+      priceMark: { high: { color: "#5f6774" }, low: { color: "#5f6774" } },
+      tooltip: {
+        rect: { color: "rgba(225,228,234,.94)", borderColor: "#aab1bb" },
+        text: { color: "#444c58" }
+      }
+    },
+    indicator: { tooltip: { text: { color: "#444c58" } } },
+    xAxis: { axisLine: { color: "#aab1bb" }, tickText: { color: "#616977" }, tickLine: { color: "#aab1bb" } },
+    yAxis: { axisLine: { color: "#aab1bb" }, tickText: { color: "#616977" }, tickLine: { color: "#aab1bb" } },
+    separator: { color: "#aab1bb" },
+    crosshair: {
+      horizontal: { line: { color: "#616977" }, text: { borderColor: "#d9dde3", backgroundColor: "#d9dde3", color: "#252a33" } },
+      vertical: { line: { color: "#616977" }, text: { borderColor: "#d9dde3", backgroundColor: "#d9dde3", color: "#252a33" } }
+    }
+  };
+
+  // ── paramètres de l'application (roue dentée du menu) ──────────
+  /** Applique un paramètre du menu aux charts (le dernier choix est
+      persisté en localStorage par drawings.js). */
+  function applyParam(id, value) {
+    if (id === "theme") {
+      const light = !!value;
+      document.documentElement.classList.toggle("theme-light", light);
+      const styles = light ? CHART_THEME_LIGHT : CHART_THEME_DARK;
+      Object.keys(state.panes).forEach(pid => state.panes[pid].chart.setStyles(styles));
+      return;
+    }
+    if (id === "grid") {
+      const on = !!value;
+      const styles = {
+        grid: { show: on, horizontal: { show: on }, vertical: { show: on } }
+      };
+      Object.keys(state.panes).forEach(pid => state.panes[pid].chart.setStyles(styles));
+      return;
+    }
+    if (id === "rightSpace") {
+      const pct = Number(value);
+      futureRatio = Number.isFinite(pct) ? Math.max(0, Math.min(pct, 50)) / 100 : 0.20;
+      paneIds().forEach(pid => {
+        const p = state.panes[pid];
+        if (p && p.chart) p.chart.setOffsetRightDistance(futureMargin(p.chart));
+      });
+      return;
+    }
+    if (id === "upColor" || id === "downColor") {
+      const c = value;
+      const bar = id === "upColor"
+        ? { upColor: c, upBorderColor: c, upWickColor: c }
+        : { downColor: c, downBorderColor: c, downWickColor: c };
+      const styles = { candle: { bar } };
+      Object.keys(state.panes).forEach(pid => state.panes[pid].chart.setStyles(styles));
+    }
+  }
+
+  // ── recherche ─────────────────────────────────────────────────
+  let searchTimer = null;
+  let watchAdd = null;
+  const watchPhone = matchMedia("(max-width:760px), (max-width:950px) and (max-height:500px) and (pointer:coarse)");
+  function beginWatchAdd() {
+    watchAdd={list:state.wlActive,reopen:watchPhone.matches&&!state.sideCollapsed};
+    if(watchAdd.reopen)setSide(false);
+    setSearchText("");
+    searchEl().setAttribute("data-placeholder","Add ticker to "+state.watchNames[watchAdd.list]+"…");
+    searchEl().setAttribute("aria-label","Add ticker to watchlist");
+    searchEl().focus();
+    const box=$("#results"); box.textContent="";
+    const tip=document.createElement("p");tip.className="wl-search-tip";tip.textContent="Search for a ticker, then tap a result to add it.";
+    box.append(tip);box.classList.remove("hidden");
+  }
+  function finishWatchAdd(reopen) {
+    const mode=watchAdd; watchAdd=null;
+    searchEl().setAttribute("data-placeholder","Search a symbol: AAPL, VOO, MC.PA, BTC…");
+    searchEl().setAttribute("aria-label","Search a symbol");
+    if(reopen && mode?.reopen){searchEl().blur();setSide(true);}
+  }
+  let searchSeq = 0;   // annule le rendu d'une recherche supplantée
+  // (recherche tapée pendant un fetch en cours : la réponse de la
+  // requête antérieure arrive plus tard — on la jette)
+  async function doSearch(q, box, chooseFirst=false) {
+    const seq = ++searchSeq;
+    box.classList.remove("hidden");
+    let j;
+    try {
+      j = await TD.search(q);
+    } catch (e) {
+      if (seq !== searchSeq) return;
+      // textContent plutôt qu'innerHTML : aucun message du serveur n'est injecté
+      box.textContent = "";
+      const row = document.createElement("div");
+      row.className = "res-row";
+      const span = document.createElement("span");
+      span.className = "res-name";
+      span.textContent = e.message === "Failed to fetch"
+        ? "Market data unavailable. Check your connection and try Refresh."
+        : "search failed: " + (e.message || e);
+      row.appendChild(span);
+      box.appendChild(row);
+      return;
+    }
+    if (seq !== searchSeq) return;   // une recherche plus récente a pris la main
+    const rows = (j.results || []).slice(0, 10);
+    if (!rows.length) {
+      box.textContent = "";
+      const row = document.createElement("div");
+      row.className = "res-row";
+      const span = document.createElement("span");
+      span.className = "res-name";
+      span.textContent = "no result";
+      row.appendChild(span);
+      box.appendChild(row);
+      return;
+    }
+    box.innerHTML = "";
+    rows.forEach(r => {
+      const type = (r.t || "").toUpperCase();
+      const crypto = type.includes("CRYPTO");
+      const index = type.includes("INDEX");     // ^GSPC, ^FCHI… (Yahoo)
+      const forex = type.includes("CURRENCY") || r.e === "CCY" || TD.isForex(r.s);
+      const sym = crypto ? TD.mapCrypto(r.s)
+        : forex ? TD.mapForex(r.s) : r.s;
+      const cls = crypto ? "crypto" : (index ? "index"
+        : (forex ? "forex" : (r.t === "ETF" ? "etf" : "stock")));
+      const row = document.createElement("div");
+      row.className = "res-row";
+      row.title = (watchAdd?"Add to watchlist":"Show chart") + (r.e ? " — " + r.e : "");
+      row.tabIndex = 0;
+      row.addEventListener("keydown",e=>{if(e.target===row&&(e.key==="Enter"||e.key===" ")){e.preventDefault();row.click();}});
+      const s = document.createElement("span");
+      s.className = "res-sym";
+      s.textContent = sym;
+      const n = document.createElement("span");
+      n.className = "res-name";
+      n.textContent = r.n + (r.e ? " · " + r.e : "");
+      const t = document.createElement("span");
+      t.className = "res-type";
+      t.textContent = (crypto ? "crypto" : (index ? "index"
+        : (forex ? "forex" : (r.t || ""))));
+      row.appendChild(s); row.appendChild(n); row.appendChild(t);
+      const wl = document.createElement("button");
+      wl.className = "res-btn";
+      wl.textContent = "★";
+      wl.title = "Add "+sym+" to watchlist";
+      wl.setAttribute("aria-label",wl.title);
+      const add = () => {
+        const mode=watchAdd;
+        addToWatchlist({id:sym,name:r.n,cls},mode?.list);
+        if(mode){setSearchText("");finishWatchAdd(true);}
+        box.classList.add("hidden");
+      };
+      wl.addEventListener("click", ev => {ev.stopPropagation();add();});
+      row.appendChild(wl);
+      // clic sur la ligne (hors ★) = afficher le graphique dans le
+      // panneau focalisé — le choix A/B se fait dans la watchlist
+      row.addEventListener("click", () => {
+        if(watchAdd){add();return;}
+        showValue(sym, r.n, cls);
+        box.classList.add("hidden");
+        setSearchText(sym);
+      });
+      box.appendChild(row);
+    });
+    box.dataset.query=q;
+    if(chooseFirst)box.querySelector(".res-row")?.click();
+  }
+  // Champ de recherche en `contenteditable` : le gestionnaire de mots de
+  // passe de Firefox ne cible que les <input>, plus de popup « Manage
+  // Passwords » au-dessus des résultats. On garde une API textuelle simple.
+  const searchEl = () => $("#search");
+  const searchText = () => (searchEl().textContent || "").trim();
+  function setSearchText(txt) { searchEl().textContent = txt || ""; }
+  function selectSearchText() {
+    const el = searchEl(), r = document.createRange();
+    r.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    el.focus();
+  }
+
+  function initSearch() {
+    const input = searchEl();
+    const box = $("#results");
+    input.addEventListener("input", () => {
+      if (searchTimer) clearTimeout(searchTimer);
+      searchSeq++;
+      box.dataset.query="";box.textContent="";
+      const q = searchText();
+      if (q.length < 1) { box.classList.add("hidden"); return; }
+      searchTimer = setTimeout(() => doSearch(q, box), 300);
+    });
+    input.addEventListener("keydown", e => {
+      if (e.key === "Escape") { box.classList.add("hidden"); if(watchAdd)finishWatchAdd(true); input.blur(); }
+      if (e.key === "Enter") {
+        e.preventDefault();   // pas de <div>/<br> inséré dans le contenteditable
+        const q=searchText();if(!q)return;
+        if(searchTimer)clearTimeout(searchTimer);
+        const first = box.dataset.query===q?box.querySelector(".res-row"):null;
+        if(first)first.click();else doSearch(q,box,true);
+      }
+    });
+    input.addEventListener("paste", e => {
+      e.preventDefault();   // texte brut uniquement
+      const txt = (e.clipboardData || window.clipboardData).getData("text/plain");
+      document.execCommand("insertText", false, txt);
+    });
+    document.addEventListener("click", e => {
+      if (!box.contains(e.target) && e.target !== input && !e.target.closest?.("#wl-add, .watchlist-editor")) {
+        box.classList.add("hidden"); if(watchAdd)finishWatchAdd(false);
+      }
+    });
+  }
+
+  // ── favoris (panneau droit, cotations du jour) ────────────────
+  function fmtPrice(v) {
+    if (v == null) return "…";
+    return Number(v).toLocaleString("fr-FR",
+      { minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 5 : 2 });
+  }
+
+  function fmtChg(c) {
+    if (c == null) return "—";
+    const pct = c * 100;
+    return (pct >= 0 ? "+" : "") + pct.toFixed(2).replace(".", ",") + " %";
+  }
+
+  /** Variation ABSOLUE (en prix) déduite de p et de la variation 1j chg :
+      clôture précédente = p / (1 + chg), donc delta = p × chg / (1 + chg). */
+  function fmtDelta(q) {
+    if (!q || q.p == null || q.chg == null) return "";
+    const p = Number(q.p), c = Number(q.chg);
+    if (!isFinite(p) || !isFinite(c) || (1 + c) === 0) return "";
+    const d = p - p / (1 + c);
+    if (!isFinite(d)) return "";
+    const opt = Math.abs(d) < 1
+      ? { minimumFractionDigits: 0, maximumFractionDigits: 4 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    return (d >= 0 ? "+" : "") + d.toLocaleString("fr-FR", opt);
+  }
+
+  /** Cotations en lot (endpoint /wl) : dernière clôture + variation 1j. */
+  async function refreshQuotes() {
+    // Cotations des DEUX listes : la bascule 1/2 est immédiate, sans re-fetch.
+    const all = [];
+    const seen = new Set();
+    collect:for(const list of [state.watchlist,...state.watchlists.filter((_,i)=>i!==state.wlActive)])for(const w of list){
+      if(w?.id&&!seen.has(w.id)){seen.add(w.id);all.push(w);if(all.length>=60)break collect;}
+    }
+    const stocks = all.filter(w => w.cls !== "crypto").map(w => w.id);
+    const crypto = all.filter(w => w.cls === "crypto").map(w => w.id);
+    if (!stocks.length && !crypto.length) return;
+    try {
+      const j = await TD.loadQuotes(stocks, crypto);
+      if (j && j.ok && j.quotes) state.quotes = j.quotes;
+      renderWatchlist();
+    } catch (e) { /* cotations indisponibles — la liste reste affichée */ }
+  }
+
+  /** Tri de la watchlist : sans cotation → toujours en bas.
+      key === 'manual' : ordre choisi par l'utilisateur (state.watchlist). */
+  function sortWatchlist(tickers=state.watchlist) {
+    const { key, dir } = state.sideSort;
+    if (key === "manual") return tickers.slice();
+    const val = w => {
+      if (key === "code") return w.id.toLowerCase();
+      const q = state.quotes[w.id];
+      if (key === "price") return q ? q.p : null;
+      if (key === "delta")
+        return (q && q.p != null && q.chg != null)
+          ? q.p - q.p / (1 + q.chg) : null;
+      return q ? q.chg : null;   // chg = variation en %
+    };
+    return tickers.slice().sort((a, b) => {
+      const va = val(a), vb = val(b);
+      if (va == null && vb == null) return a.id.localeCompare(b.id);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * dir;
+    });
+  }
+
+  // Tri manuel : glisser la ligne elle-même (maintenir le bouton, ou movement
+  // immédiat > 6 px) au lieu d'une poignée dédiée.
+  let wlDrag = null, wlDragEndAt = 0;
+  function clearDropMarks(ul) {
+    ul.querySelectorAll(".wl-row").forEach(r =>
+      r.classList.remove("drop-before", "drop-after"));
+  }
+  function dropTargetAt(x, y, id, ul) {
+    const el = document.elementFromPoint(x, y);
+    const row = el && el.closest(".wl-row");
+    if (!row || !ul.contains(row) || row.dataset.id === id) return null;
+    const r = row.getBoundingClientRect();
+    return { id: row.dataset.id, after: y >= r.top + r.height / 2, row };
+  }
+  function setupManualRowDrag(li, ul, id) {
+    li.tabIndex = 0;
+    li.addEventListener("keydown", e => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      if (e.target.closest(".wl-btn")) return;
+      e.preventDefault();
+      moveWatchlist(id, e.key === "ArrowUp" ? -1 : 1);
+    });
+    li.addEventListener("pointerdown", e => {
+      if (e.pointerType === "touch" || e.button !== 0 || e.target.closest(".wl-btn")) return;
+      const x0 = e.clientX, y0 = e.clientY;
+      let timer = setTimeout(start, 200);
+      function start() {
+        if (timer === null) return;
+        timer = null;
+        wlDrag = { id };
+        li.classList.add("dragging");
+        try { li.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      const onMove = ev => {
+        if (!wlDrag) {
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) {
+            clearTimeout(timer);
+            start();
+          }
+          return;
+        }
+        ev.preventDefault();
+        clearDropMarks(ul);
+        const t = dropTargetAt(ev.clientX, ev.clientY, id, ul);
+        if (t) t.row.classList.add(t.after ? "drop-after" : "drop-before");
+      };
+      const finish = ev => {
+        clearTimeout(timer);
+        if (wlDrag) {
+          wlDragEndAt = Date.now();
+          clearDropMarks(ul);
+          const t = dropTargetAt(ev.clientX, ev.clientY, id, ul);
+          if (t) reorderWatchlist(id, t.id, t.after);
+        }
+        wlDrag = null;
+        li.classList.remove("dragging");
+        try { li.releasePointerCapture(e.pointerId); } catch (err) {}
+        li.removeEventListener("pointermove", onMove);
+        li.removeEventListener("pointerup", finish);
+        li.removeEventListener("pointercancel", finish);
+      };
+      li.addEventListener("pointermove", onMove);
+      li.addEventListener("pointerup", finish);
+      li.addEventListener("pointercancel", finish);
+    });
+  }
+
+  function renderWatchlist(revealActive) {
+    syncWatchlistSelector();
+    document.querySelectorAll("#side-cols button").forEach(b => {
+      const on = b.dataset.sort === state.sideSort.key;
+      b.classList.toggle("active", on);
+      b.querySelector("i").textContent = on
+        ? (state.sideSort.key === "manual" ? "●" : (state.sideSort.dir > 0 ? "↑" : "↓")) : "";
+    });
+    const ul = $("#wl-list");
+    ul.innerHTML = "";
+    const manual = state.sideSort.key === "manual";
+    // Symbole du panneau focalisé + symboles visibles dans les autres panneaux.
+    const focusSym = state.panes[TDRAW.getFocus()] && state.panes[TDRAW.getFocus()].sym;
+    const shownIds = new Set(paneIds().map(id => state.panes[id] && state.panes[id].sym)
+      .filter(Boolean));
+    const meta=watchMeta();
+    const groups=watchModel().groups(state.watchlist,meta);
+    const sectioned=meta.sections.length>0;
+    const renderTicker=(w,groupId) => {
+      const q = state.quotes[w.id] || null;
+      const li = document.createElement("li");
+      li.className = "wl-row" + (manual ? " manual" : "")
+        + (w.id === focusSym ? " active" : "")
+        + (shownIds.has(w.id) && w.id !== focusSym ? " shown" : "");
+      li.dataset.id = w.id; li.dataset.group = groupId;
+      li.title = (w.name || w.id) +
+        (w.cls === "crypto" ? (TD.isBitstamp(w.id) ? " · crypto (Bitstamp)" :
+                                " · crypto (Binance)") :
+         w.cls === "index" ? " · indice (Yahoo)" :
+          w.cls === "forex" ? " · devise (Yahoo)" : " · Yahoo")
+        + " — clic sur le nom : afficher le graphique" +
+        (manual ? " · maintenir la ligne pour la déplacer (↑/↓ au clavier)" : "");
+      if (manual) setupManualRowDrag(li, ul, w.id);
+      const box = document.createElement("div");
+      box.className = "wl-symbox";
+      box.title = "Show chart";
+      const s = document.createElement("span");
+      s.className = "wl-sym";
+      s.textContent = w.id;
+      const n = document.createElement("span");
+      n.className = "wl-name";
+      n.textContent = w.name || "";
+      box.appendChild(s); box.appendChild(n);
+      box.addEventListener("click", () => {
+        // Un glisser qui vient de finir ne doit pas aussi charger le graphe.
+        if (Date.now() - wlDragEndAt < 350) return;
+        showValue(w.id, w.name, w.cls);
+      });
+      const pr = document.createElement("span");
+      pr.className = "wl-price";
+      pr.textContent = fmtPrice(q ? q.p : null);
+      const ds = document.createElement("span");
+      ds.className = "wl-delta" + (q && q.chg != null ? (q.chg >= 0 ? " up" : " down") : "");
+      ds.textContent = fmtDelta(q) || "—";
+      const ch = document.createElement("span");
+      ch.className = "wl-chg" + (q && q.chg != null ? (q.chg >= 0 ? " up" : " down") : "");
+      ch.textContent = fmtChg(q ? q.chg : null);
+      // Variation et % empilés dans la même colonne (le % passe en 2ᵉ ligne
+      // pour ne pas élargir le panneau).
+      const change = document.createElement("div");
+      change.className = "wl-change";
+      change.appendChild(ds); change.appendChild(ch);
+      const acts = document.createElement("div");
+      acts.className = "wl-acts";
+      const x = document.createElement("button");
+      x.className = "wl-btn";
+      x.textContent = "✕";
+      x.title = "Remove "+w.id;
+      x.setAttribute("aria-label",x.title);
+      x.addEventListener("click", () => removeWatchTicker(state.wlActive,w.id));
+      acts.appendChild(x);
+      li.appendChild(box); li.appendChild(pr); li.appendChild(change);
+      li.appendChild(acts);
+      ul.appendChild(li);
+    };
+    for (const g of groups) {
+      if(sectioned && (g.id || g.tickers.length)){
+        const li=document.createElement("li"), btn=document.createElement("button"), label=document.createElement("span"), count=document.createElement("small"), chev=document.createElement("span");
+        li.className="wl-group-heading"; li.dataset.section=g.id;
+        btn.type="button"; const folded=state.foldedGroups[state.wlActive].has(g.id);
+        btn.setAttribute("aria-expanded",String(!folded));
+        label.textContent=g.name || "Ungrouped"; count.textContent=String(g.tickers.length);
+        chev.textContent=folded?"▸":"▾"; chev.setAttribute("aria-hidden","true");
+        btn.append(chev,label,count); li.append(btn);ul.append(li);
+        btn.onclick=()=>{const set=state.foldedGroups[state.wlActive];if(folded)set.delete(g.id);else set.add(g.id);renderWatchlist();};
+        if(folded)continue;
+      }
+      sortWatchlist(g.tickers).forEach(w=>renderTicker(w,g.id));
+    }
+    if(!state.watchlist.length&&!sectioned){
+      const li=document.createElement("li"); li.className="wl-empty";li.textContent="No tickers yet. Use Add ticker to start this list.";ul.append(li);
+    }
+    // Fiche du symbole focalisé (panneau ajustable en bas de la watchlist).
+    if (window.TDINFO) TDINFO.update();
+    // Après un rechargement / changement de symbole, amener la ligne active
+    // dans la zone visible sans forcer le défilement à chaque cotation.
+    if (revealActive) {
+      const active = ul.querySelector(".wl-row.active");
+      if (active) active.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function watchModel(){return window.TradeItWatchlistModel;}
+  function watchMeta(idx=state.wlActive) {
+    return state.watchMeta[idx] || (state.watchMeta[idx]=watchModel().normalize(null,state.watchlists[idx]));
+  }
+  function storeTickers(idx,arr){state.watchlists[idx]=arr;if(idx===state.wlActive)state.watchlist=arr;}
+  function watchCommit(priceUpdate=false){renderWatchlist();void saveWatchlistNow();if(priceUpdate)refreshQuotes();}
+  function removeWatchTicker(idx,symbol){
+    if(!state.watchlists[idx].some(w=>w.id===symbol))return;
+    storeTickers(idx,state.watchlists[idx].filter(w=>w.id!==symbol));
+    state.watchMeta[idx]=watchModel().forget(watchMeta(idx),symbol);
+    watchCommit();
+    msg(symbol+" removed from "+state.watchNames[idx]+".");
+  }
+  function useManualOrder(){
+    state.sideSort={key:"manual",dir:1};
+    try{localStorage.setItem("tradeit.sideSort",JSON.stringify(state.sideSort));}catch{}
+  }
+  function moveWatchlist(id,delta){
+    const idx=state.wlActive;
+    storeTickers(idx,watchModel().moveTicker(state.watchlists[idx],watchMeta(idx),id,delta));
+    watchCommit();
+    [...document.querySelectorAll("#wl-list .wl-row")].find(row=>row.dataset.id===id)?.focus({preventScroll:true});
+  }
+  function reorderWatchlist(srcId,dstId,after){
+    if(!srcId||!dstId||srcId===dstId)return;
+    const idx=state.wlActive,arr=state.watchlist.slice(),i=arr.findIndex(e=>e.id===srcId);
+    if(i<0||!arr.some(e=>e.id===dstId))return;
+    const [item]=arr.splice(i,1),j=arr.findIndex(e=>e.id===dstId);
+    arr.splice(j+(after?1:0),0,item);
+    const meta=watchMeta(idx);
+    state.watchMeta[idx]=watchModel().assign(meta,srcId,meta.byTicker[dstId]||"");
+    storeTickers(idx,arr);watchCommit();
+  }
+  function openWatchlistEditor(){
+    const idx=state.wlActive,model=watchModel();
+    const snap=()=>({symbols:state.watchlists[idx],...watchMeta(idx)});
+    window.TradeItWatchlistEditor.open({name:state.watchNames[idx],snapshot:snap,
+      add:()=>beginWatchAdd(),onClose:reason=>{if(reason==="close")$("#wl-edit").focus();},
+      action:(type,payload)=>{
+        const meta=watchMeta(idx),{id,name,symbol,delta}=payload;
+        if(type==="ticker:remove"){removeWatchTicker(idx,symbol);return;}
+        let next=meta;
+        if(type==="section:add"){
+          next=model.create(meta,name);
+          if(next.sections.length===meta.sections.length)
+            throw Error("Use a unique section name, up to "+model.MAX_NAME+" characters. Maximum "+model.MAX_SECTIONS+" sections.");
+        }
+        else if(type==="section:rename")next=model.rename(meta,id,name);
+        else if(type==="section:delete"){next=model.remove(meta,id);state.foldedGroups[idx].delete(id);}
+        else if(type==="section:move")next=model.moveSection(meta,id,delta);
+        else if(type==="ticker:group"){next=model.assign(meta,symbol,id);state.foldedGroups[idx].delete(id);}
+        else if(type==="ticker:move"){storeTickers(idx,model.moveTicker(state.watchlists[idx],meta,symbol,delta));useManualOrder();}
+        else return;
+        state.watchMeta[idx]=next;watchCommit();
+      }
+    });
+  }
+
+  /** Replier / étendre le panneau Favoris (le chart gagne la place libérée). */
+  function setSide(open) {
+    state.sideCollapsed = !open;
+    $("#side").classList.toggle("collapsed", state.sideCollapsed);
+    $("#side-collapse").textContent = open ? "»" : "«";
+    $("#btn-wl").classList.toggle("on", open);
+    try { localStorage.setItem("tradeit.side", open ? "1" : "0"); } catch (e) {}
+    setTimeout(scheduleGeometry, 220);   // après la transition CSS de largeur
+  }
+
+  /** Replier / étendre le menu OUTILS DE DESSIN (gauche). Jumeau du
+      panneau Favoris — chevron inversé (le panneau se replie vers la
+      gauche : « = replier, » = étendre). */
+  /** Redimensionnement du panneau Favoris par son bord gauche. */
+  let resizeRaf = 0;
+  function applySideWidth(w, persist) {
+    const side = $("#side");
+    const max = Math.max(260, window.innerWidth - 120);
+    w = Math.round(Math.max(220, Math.min(w, max)));
+    side.style.setProperty("--side-w", w + "px");
+    if (persist) { try { localStorage.setItem("tradeit.sideWidth", String(w)); } catch (e) {} }
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      commitChartGeometry();
+    });
+  }
+
+  function initSideResize() {
+    const side = $("#side"), handle = $("#side-resize");
+    if (!handle) return;
+    let x0 = 0, w0 = 0, active = false;
+    handle.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      active = true; x0 = e.clientX;
+      w0 = side.getBoundingClientRect().width || 280;
+      side.classList.add("resizing");
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    handle.addEventListener("pointermove", e => {
+      if (active) applySideWidth(w0 + (x0 - e.clientX), false);
+    });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      const w = side.getBoundingClientRect().width;  // avant de réactiver la transition
+      side.classList.remove("resizing");
+      applySideWidth(w, true);
+    };
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  }
+
+  function setToolsMenu(open) {
+    state.toolsCollapsed = !open;
+    $("#toolsmenu").classList.toggle("collapsed", state.toolsCollapsed);
+    $("#tm-collapse").textContent = open ? "«" : "»";
+    $("#btn-tools").classList.toggle("on", open);
+    try { localStorage.setItem("tradeit.tools", open ? "1" : "0"); } catch (e) {}
+    setTimeout(scheduleGeometry, 220);   // après la transition CSS de largeur
+  }
+
+  /** Bascule entre les trois listes de favoris. L'alias state.watchlist
+      pointe toujours sur la liste affichée : tout le reste de l'app
+      (tri, ajout, suppression, cotations) travaille sans changement. */
+  function syncWatchlistSelector(){
+    const select=$("#wl-switch");
+    const old=[...select.options];
+    if(old.length!==state.watchNames.length || state.watchNames.some((n,i)=>old[i]?.textContent!==n)){
+      select.replaceChildren(...state.watchNames.map((n,i)=>{
+        const option=document.createElement("option");option.value=String(i);option.textContent=n;return option;
+      }));
+    }
+    select.value=String(state.wlActive);
+  }
+  function setWatchlist(idx) {
+    if (!Number.isInteger(idx)||idx<0||idx>=state.watchlists.length) return;
+    state.wlActive=idx;state.watchlist=state.watchlists[idx];
+    renderWatchlist(true);void saveWatchlistNow();refreshQuotes();
+  }
+  async function applyWatchCollection(next){
+    if(wlTimer){clearTimeout(wlTimer);wlTimer=null;}
+    await persistWatchCollection(next);
+    mountWatchCollection(next);renderWatchlist(true);refreshQuotes();
+  }
+  function openWatchImport(){
+    window.TradeItWatchlistImportUI.open({commit:async(parsed,selected)=>{
+      const next=window.TradeItWatchlistStore.append(watchCollection(),parsed,selected,watchModel());
+      await applyWatchCollection(next);
+      msg(parsed.length+" "+(parsed.length===1?"watchlist":"watchlists")+" imported. Open: "+state.watchNames[state.wlActive]+".");
+    }});
+  }
+  function bindDeleteWatchlist(){
+    const dialog=$("#wl-delete-dialog"), title=$("#wl-delete-name"), body=$("#wl-delete-copy"),
+      feedback=$("#wl-delete-feedback"), confirm=$("#wl-delete-confirm"), cancel=$("#wl-delete-cancel");
+    let index=0;
+    $("#wl-delete").addEventListener("click",()=>{
+      index=state.wlActive;title.textContent="Delete "+state.watchNames[index]+"?";
+      body.textContent="Only this list and its sections will be removed. Other lists and chart drawings will be kept.";
+      feedback.textContent="";dialog.showModal();cancel.focus();
+    });
+    cancel.addEventListener("click",()=>dialog.close());
+    dialog.addEventListener("cancel",e=>{if(confirm.disabled)e.preventDefault();});
+    confirm.addEventListener("click",async()=>{
+      if(confirm.disabled)return;
+      confirm.disabled=cancel.disabled=true;
+      const name=state.watchNames[index];
+      try{
+        const next=window.TradeItWatchlistStore.deleteAt(watchCollection(),index,watchModel());
+        await applyWatchCollection(next);
+        dialog.close();$("#wl-switch").focus();msg(name+" deleted.");
+      }catch(e){feedback.textContent=e.message;}
+      finally{confirm.disabled=cancel.disabled=false;}
+    });
+  }
+
+  function initWatchlist() {
+    initSideResize();
+    $("#wl-add").addEventListener("click",beginWatchAdd);
+    $("#wl-edit").addEventListener("click",openWatchlistEditor);
+    $("#wl-import").addEventListener("click",openWatchImport);
+    $("#wl-switch").addEventListener("change",e=>setWatchlist(+e.target.value));
+    bindDeleteWatchlist();
+    // bascule : « ouvert ? → replier : étendre »
+    $("#btn-wl").addEventListener("click", () => setSide(state.sideCollapsed));
+    $("#side-collapse").addEventListener("click", () => setSide(state.sideCollapsed));
+    // menu outils (gauche) — même mécanique
+    $("#btn-tools").addEventListener("click", () => setToolsMenu(state.toolsCollapsed));
+    $("#tm-collapse").addEventListener("click", () => setToolsMenu(state.toolsCollapsed));
+    document.querySelectorAll("#side-cols button").forEach(b => {
+      b.addEventListener("click", () => {
+        const key = b.dataset.sort;
+        if (state.sideSort.key === key) {
+          state.sideSort.dir *= -1;
+        } else {
+          state.sideSort = { key: key, dir: key === "code" ? 1 : -1 };
+        }
+        try { localStorage.setItem("tradeit.sideSort", JSON.stringify(state.sideSort)); } catch (e) {}
+        renderWatchlist();
+      });
+    });
+  }
+
+  function addToWatchlist(w,idx=state.wlActive) {
+    const list=state.watchlists[idx];
+    if(!list || !w.id)return;
+    if(list.some(e=>e.id===w.id)){msg(w.id+" is already in "+state.watchNames[idx]+".");return;}
+    list.push({id:w.id,name:(w.name||"").slice(0,80),cls:w.cls||"stock"});
+    state.foldedGroups[idx].delete("");
+    watchCommit(true);
+    msg(w.id+" added to "+state.watchNames[idx]+".");
+  }
+
+  // ── rafraîchissement ──────────────────────────────────────────
+  function refreshAll() {
+    loadPane("A");
+    loadPane("B");
+    refreshQuotes();
+  }
+
+  function initAuto() {
+    const chk = $("#chk-auto");
+    chk.checked = state.auto;
+    chk.addEventListener("change", () => {
+      state.auto = chk.checked;
+      if (state.auto) {
+        state.timer = setInterval(refreshAll, 15 * 60 * 1000);
+        msg("Auto refresh every 15 minutes.");
+      } else {
+        if (state.timer) clearInterval(state.timer);
+        state.timer = null;
+      }
+      saveLayoutSoon();
+    });
+  }
+
+  // ── clavier / fenêtre ─────────────────────────────────────────
+  function initGlobal() {
+    $("#btn-refresh").addEventListener("click", refreshAll);
+    $("#btn-view").addEventListener("click", () =>
+      setView(state.view === "1" ? "2" : "1"));
+    $("#btn-sync").addEventListener("click", () => setSameSym(!state.sameSym));
+    $("#symA").addEventListener("click", selectSearchText);
+    $("#symB").addEventListener("click", selectSearchText);
+    document.addEventListener("click", e => {
+      // Le sélecteur de couleur vit HORS du popup Pine : choisir une couleur
+      // ou cliquer sur son bouton « Apply » ne doit pas refermer les
+      // paramètres avant que l'utilisateur ait validé le panneau Style.
+      if (e.target && e.target.closest && e.target.closest(".cp-pop")) return;
+      closeIndDropdowns();
+      if (Date.now() - paramPopupOpenedAt > 150) closeParamPopup();
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        closeIndDropdowns(); closeParamPopup(); TDRAW.cancel("A"); TDRAW.cancel("B");
+        TDRAW.hideStylePopup();
+        const cm = document.querySelector(".chart-menu");
+        if (cm) cm.classList.add("hidden");
+      }
+      // Suppr du clavier (Suppr / Backspace) : efface le dessin sélectionné
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const t = e.target, tag = t && t.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+            (t && t.isContentEditable)) return;
+        const cp = document.querySelector(".cp-pop");
+        if (cp && !cp.classList.contains("hidden")) return;
+        const id = TDRAW.getFocus();
+        if (id && TDRAW.st(id).selId) {
+          e.preventDefault();
+          TDRAW.deleteSelected(id);
+        }
+      }
+    });
+    // panneau FOCALISÉ pour le menu outils : le chart cliqué en dernier
+    document.addEventListener("mousedown", e => {
+      const paneEl = e.target && e.target.closest ? e.target.closest(".pane") : null;
+      if (paneEl) TDRAW.focus(paneEl.id === "paneB" ? "B" : "A");
+    });
+    // menu contextuel sur le chart : zoom et retour au dimensionnement initial
+    const cmenu = document.createElement("div");
+    cmenu.className = "chart-menu hidden";
+    const MAGNIFIER = plus =>
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round">' +
+      '<circle cx="6.8" cy="6.8" r="4.3"/><path d="M10 10l3.8 3.8"/>' +
+      (plus ? '<path d="M6.8 4.7v4.2M4.7 6.8h4.2"/>' : '<path d="M4.7 6.8h4.2"/>') +
+      '</svg>';
+    cmenu.innerHTML =
+      '<button type="button" data-act="in" title="Zoom in">' + MAGNIFIER(true) + '</button>' +
+      '<button type="button" data-act="out" title="Zoom out">' + MAGNIFIER(false) + '</button>' +
+      '<button type="button" data-act="reset" title="Reset zoom">' +
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" ' +
+      'stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="2.3" y="2.3" width="11.4" height="11.4" rx="1.5"/>' +
+      '<text x="8" y="11.2" font-size="8.5" font-family="Arial" font-weight="700" ' +
+      'text-anchor="middle" fill="currentColor" stroke="none">R</text></svg></button>';
+    document.body.appendChild(cmenu);
+    let menuPane = "A";
+    document.querySelectorAll(".chart-wrap").forEach(wrap => {
+      const el = wrap.querySelector(".chart");
+      if (!el) return;
+      const id = el.id.replace("chart", "");
+      wrap.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        menuPane = id;
+        // Toujours le menu zoom +/-/Reset : dès qu'un dessin est sélectionné,
+        // l'ancien test ouvrait la popup de style à la place, ce qui rendait
+        // les boutons de zoom inaccessibles.
+        cmenu.classList.remove("hidden");
+        const w = cmenu.offsetWidth, h = cmenu.offsetHeight;
+        cmenu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8)) + "px";
+        cmenu.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8)) + "px";
+      }, true);
+    });
+    cmenu.addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const p = state.panes[menuPane];
+      if (b.dataset.act === "reset") applyDefaultZoom(menuPane);
+      else zoomByCandles(menuPane, b.dataset.act === "out" ? 50 : -50);
+      cmenu.classList.add("hidden");
+    });
+    document.addEventListener("pointerdown", e => {
+      if (!cmenu.classList.contains("hidden") && !cmenu.contains(e.target))
+        cmenu.classList.add("hidden");
+    });
+
+    // Une seule passe par frame pendant le redimensionnement de la fenêtre
+    // (au lieu d'un débounce de 150 ms qui laissait le canvas étiré).
+    window.addEventListener("resize", scheduleGeometry);
+  }
+
+  // ── démarrage ─────────────────────────────────────────────────
+  async function start() {
+    klinecharts.registerLocale("en-US", {
+      time: "Time: ", open: "Open: ", high: "High: ", low: "Low: ",
+      close: "Close: ", volume: "Volume: ", turnover: "Turnover: ",
+      change: "Change: "
+    });
+    TDRAW.registerCustomOverlays();
+    registerExtendedXAxis();
+    // Préférences serveur chargées AVANT la construction du menu : les champs
+    // de la roue dentée sont initialisés avec les couleurs/paramètres sauvés.
+    try {
+      const prefs = await TD.getSave("prefs.json");
+      if (prefs && typeof prefs === "object") {
+        // Thème d'abord : la couleur par défaut des outils en dépend.
+        if (prefs.params && typeof prefs.params.theme === "boolean")
+          document.documentElement.classList.toggle("theme-light", prefs.params.theme);
+        TDRAW.setPrefs(prefs);
+      }
+    } catch (e) { /* pas encore de prefs.json */ }
+    TDRAW.initMenu($("#tm-body"));
+    TDRAW.onParamChange = applyParam;        // roue dentée → paramètres des charts
+    TDRAW.onPrefsChange = savePrefsSoon;      // → data/prefs.json (moteur 8805)
+    TDRAW.onFocusChange = () => renderWatchlist(true);   // symbole actif en surbrillance
+    initPane("A");
+    initPane("B");
+    // dernier choix des paramètres (grille…) : appliqué aux charts
+    const savedParams = TDRAW.getParams();
+    Object.keys(savedParams).forEach(key => applyParam(key, savedParams[key]));
+    // Vue par défaut : 1 chart — masquer B avant le premier rendu (pas de flash).
+    $("#paneB").classList.add("hidden");
+    initSearch();
+    initWatchlist();
+    initAuto();
+    initGlobal();
+    window.TradeItFloatingPanels?.mount(scheduleGeometry);
+
+    // watchlist + layout (lecture via le serveur statique 8005)
+    const savedWatchlists=await TD.getSave("watchlist.json").catch(()=>null);
+    mountWatchCollection(window.TradeItWatchlistStore.restore(savedWatchlists,DEFAULT_WATCHLIST,watchModel()));
+    // mode de tri (y compris l'ordre manuel) mémorisé entre les sessions
+    try {
+      const ss = JSON.parse(localStorage.getItem("tradeit.sideSort") || "null");
+      if (ss && ["code", "price", "delta", "chg", "manual"].includes(ss.key))
+        state.sideSort = { key: ss.key, dir: ss.dir === -1 ? -1 : 1 };
+    } catch (e) {}
+    renderWatchlist(true);
+    // panneau Favoris : état replié et largeur restaurés, cotations chargées
+    try {
+      const sw = parseInt(localStorage.getItem("tradeit.sideWidth"), 10);
+      if (sw >= 220 && sw <= window.innerWidth - 120)
+        $("#side").style.setProperty("--side-w", sw + "px");
+    } catch (e) {}
+    try { state.sideCollapsed = localStorage.getItem("tradeit.side") === "0"; } catch (e) {}
+    setSide(!state.sideCollapsed);
+    refreshQuotes();
+    // menu outils (gauche) : état replié restauré
+    try { state.toolsCollapsed = localStorage.getItem("tradeit.tools") === "0"; } catch (e) {}
+    setToolsMenu(!state.toolsCollapsed);
+
+    // Scripts Pine : lecture du dossier indicators/ et enregistrement des
+    // indicateurs AVANT d'appliquer le layout (les noms sauvegardés doivent
+    // exister dans INDICATORS). Sans serveur 8005, le menu reste sur VOL.
+    if (window.PINEIND) {
+      await PINEIND.load();
+      PINEIND.list().forEach(cfg => INDICATORS.push(cfg));
+      TD.rebuildIndicatorMenus();
+    }
+
+    await TD.alphaKeyReady();
+    let layout = null;
+    try {
+      layout = await TD.getSave("layout.json");
+    } catch (e) { /* pas de layout encore */ }
+
+    if (layout && Array.isArray(layout.panes) && layout.panes.length) {
+      layout.panes.slice(0, 2).forEach((p, i) => {
+        const id = i === 0 ? "A" : "B";
+        const pane = state.panes[id];
+        pane.sym = p.sym;
+        pane.cls = TD.isCrypto(p.sym) ? "crypto" : TD.isIndex(p.sym) ? "index"
+          : TD.isForex(p.sym, p.cls) ? "forex" : "stock";
+        pane.name = (state.watchlist.find(w => w.id === p.sym) || {}).name || p.sym;
+        pane.currency = pane.cls === "crypto" ? cryptoCurrency(p.sym) : "";
+        applyPricePrecision(id, p.sym);
+        pane.interval = p.interval || "1d";
+        updateTfSelect(id);
+        updatePaneHead(id);
+        setScale(id, p.scale || "normal");   // bouton + style (normal ou log)
+        setChartType(id, DTYPES.includes(p.dtype) ? p.dtype : "candle_solid");
+        pane.indParams = (p.params && typeof p.params === "object" && !Array.isArray(p.params))
+          ? p.params : {};
+        pane.indStyles = (p.styles && typeof p.styles === "object" && !Array.isArray(p.styles))
+          ? p.styles : {};
+        applyIndicators(id, p.indicators || [], pane.indParams, pane.indStyles);
+        loadPane(id);
+      });
+      state.sameSym = !!layout.sameSym;
+      if (state.sameSym) {
+        const a = state.panes.A, b = state.panes.B;
+        if (a.sym && b) {
+          b.sym = a.sym; b.cls = a.cls; b.name = a.name; b.currency = a.currency;
+          updateTfSelect("B"); updatePaneHead("B"); loadPane("B");
+        }
+      }
+      updateSyncButton();
+      state.auto = !!layout.auto;
+      $("#chk-auto").checked = state.auto;
+      if (state.auto) state.timer = setInterval(refreshAll, 15 * 60 * 1000);
+      if (layout.view === "2") setView("2");
+    } else {
+      setSymbol("A", "BTCUSDT", "Bitcoin / Tether", "crypto");
+      setSymbol("B", "AAPL", "Apple Inc.", "stock");
+      applyIndicators("A", []);
+      applyIndicators("B", []);
+    }
+    updateViewButton();
+    updateSyncButton();
+    // le chart de B a pu être initialisé masqué : on garantit sa taille finale
+    resizeVisibleCharts();
+    // Le symbole actif n'est connu qu'après le layout : on révèle sa ligne
+    // ici (utile si le panneau était replié au premier rendu).
+    if (!state.sideCollapsed) renderWatchlist(true);
+    stamp();
+  }
+
+  document.getElementById("login")?.remove();
+  document.getElementById("btn-account")?.remove();
+  document.getElementById("account-pop")?.remove();
+  start().catch(error => { console.error(error); msg("Could not start TradeIt. Reload to try again.", "err"); });
+})();

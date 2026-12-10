@@ -1,0 +1,1395 @@
+/* ════════════════════════════════════════════════════════════
+   TradeIt — thème sombre (inspiré TradingView), chart d'abord
+   ════════════════════════════════════════════════════════════ */
+:root {
+  --bg: #131722;        /* fond principal */
+  --bg2: #1e222d;       /* barres, panneaux */
+  --bg3: #2a2e39;       /* survol, boutons actifs */
+  --line: #262b3a;      /* bordures */
+  --line-2: #454d61;    /* séparateurs un peu plus visibles */
+  --tf-on-fg: #b3b8c4;  /* timeframe actif : à peine plus clair */
+  --tf-on-bg: #242936;
+  --text: #d1d4dc;
+  --dim: #787b86;
+  --accent: #2962ff;
+  --active-sym: #e8dc9a;    /* symbole actif : jaune pâle en thème sombre */
+  --up: #089981;
+  --down: #f23645;
+  --warn: #ff9800;
+  --ranges-h: 28px;    /* hauteur de l'échelle de temps en bas des charts */
+}
+
+/* Thème clair « doux » : gris moyen, pas de blanc pur (option Paramètres). */
+:root.theme-light {
+  --bg: #c9cdd4;
+  --bg2: #d9dde3;
+  --bg3: #bcc2cb;
+  --line: #aab1bb;
+  --line-2: #c8ced7;
+  --tf-on-fg: #3a414b;
+  --tf-on-bg: #ccd2da;
+  --text: #252a33;
+  --dim: #616977;
+  --accent: #2159d6;
+  --active-sym: var(--accent);   /* thème clair : on garde le bleu */
+  --up: #0d8f78;
+  --down: #d94050;
+  --warn: #c87600;
+  --hover-fg: #1b2028;
+}
+:root { --hover-fg: #fff; }
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.35 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow: hidden;
+}
+
+body { display: flex; flex-direction: column; }
+
+.hidden { display: none !important; }
+.spacer { flex: 1; }
+
+/* ── topbar ─────────────────────────────────────────────────── */
+.topbar {
+  position: relative;
+  z-index: 100;   /* au-dessus des panneaux en superposition (Firefox) */
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 46px;
+  padding: 0 12px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.brand { font-weight: 700; font-size: 15px; letter-spacing: .5px; white-space: nowrap; }
+.brand span { color: var(--accent); font-weight: 800; }
+.brand small {
+  display: block; font-weight: 400; font-size: 10px; color: var(--dim); letter-spacing: 0;
+}
+
+.searchbox { position: relative; flex: 1; max-width: 460px; }
+#search {
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+#search:focus { border-color: var(--accent); }
+/* Champ recherché en `contenteditable` (Firefox ne propose pas ses mots de
+   passe sur un div éditable, seulement sur les <input> texte). */
+#search:empty::before {
+  content: attr(data-placeholder);
+  color: var(--dim);
+  pointer-events: none;
+}
+
+.results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0; right: 0;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 50;
+}
+.res-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.res-row:hover { background: var(--bg3); }
+.res-sym { font-weight: 700; min-width: 92px; }
+.res-name { color: var(--dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-type {
+  font-size: 10px; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 1px 5px; white-space: nowrap;
+}
+.res-btn {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.res-btn:hover { border-color: var(--accent); color: var(--hover-fg); }
+
+.top-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.tbtn {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+  width: 30px; height: 30px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tbtn:hover, .tbtn.on { border-color: var(--accent); color: var(--hover-fg); }
+.auto { color: var(--dim); font-size: 12px; white-space: nowrap; cursor: pointer; user-select: none; }
+
+/* ── panneau Favoris (droite, repliable) ────────────────────── */
+.content {
+  flex: 1; display: flex; min-width: 0; min-height: 0;
+  /* même fond que les panneaux : évite une bande plus sombre sous eux */
+  background: var(--bg2);
+}
+.side {
+  flex: none;
+  position: relative;
+  /* Firefox résout `top: auto` en -25px sur un item flex positionné avec
+     margin-bottom (var(--ranges-h)) : le panneau remonte sous la topbar et
+     son en-tête (titre + chevron) devient invisible. */
+  top: 0;
+  width: var(--side-w, 280px);
+  margin-bottom: var(--ranges-h);   /* s'arrête au bas du graphique */
+  background: var(--bg2);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width .18s ease;
+}
+.side.collapsed { width: 0; border-left: none; }
+.side.resizing { transition: none; }
+/* poignée sur le BORD GAUCHE : glisser pour élargir/réduire */
+.side-resize {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: 6px; z-index: 5; cursor: col-resize;
+}
+.side-resize:hover, .side.resizing .side-resize { background: var(--accent); opacity: .6; }
+.side-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex: none; height: 38px;   /* même hauteur que .pane-head */
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.side-title {
+  font-weight: 700; font-size: 11px;
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--dim);
+}
+/* Sélecteur de liste de favoris (1 / 2), à droite du titre BOOKMARKS. */
+.wl-switch { display: flex; gap: 2px; margin-left: auto; margin-right: 8px; }
+.wl-switch button {
+  width: 24px; height: 21px; padding: 0; line-height: 1; font-size: 11px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); cursor: pointer;
+}
+.wl-switch button:hover { color: var(--text); border-color: var(--accent); }
+.wl-switch button.on {
+  color: var(--text); background: var(--bg3); border-color: var(--accent);
+}
+#side-collapse {
+  background: none; border: none;
+  color: var(--dim); cursor: pointer; font-size: 14px;
+  padding: 0 4px;
+}
+#side-collapse:hover { color: var(--text); }
+.side-cols { display: flex; border-bottom: 1px solid var(--line); flex: none; }
+.side-cols button {
+  flex: 1;
+  background: none; border: none; border-left: 1px solid var(--line);
+  color: var(--dim); font-size: 11px;
+  padding: 5px 8px;
+  cursor: pointer; text-align: left;
+}
+.side-cols button:first-child { flex: 1; border-left: none; }
+.side-cols button[data-sort="price"]  { flex: 0 0 68px; text-align: right; }
+.side-cols button[data-sort="chg"]    { flex: 0 0 64px; text-align: left; padding-left: 10px; }
+.side-cols button[data-sort="manual"] { flex: 0 0 26px; text-align: center; }
+.side-cols button:hover { color: var(--text); }
+.side-cols button.active { color: var(--accent); }
+.side-cols i { font-style: normal; }
+#wl-list { list-style: none; margin: 0; padding: 4px 0; flex: 1; overflow-y: auto; }
+.wl-row {
+  display: grid;
+  /* Valeur | Prix | Changement (valeur + % en 2ᵉ ligne) | actions */
+  grid-template-columns: minmax(56px, 1fr) 68px 64px 18px;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+}
+.wl-row:hover { background: var(--bg3); }
+/* Symbole affiché dans le chart focalisé / dans l'autre panneau visible. */
+.wl-row.active { background: var(--bg3); }
+.wl-row.active .wl-sym { color: var(--active-sym); opacity: 1; }
+.wl-row.shown .wl-sym { color: var(--text); opacity: 1; }
+/* ordre manuel : on saisit la ligne entière (plus de poignée dédiée) */
+.wl-row.manual {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.wl-row.manual:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.wl-row.dragging { opacity: .4; cursor: grabbing; }
+.wl-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.wl-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.side-cols button[data-sort="manual"] { flex: 0 0 34px; text-align: center; }
+.side-cols button[data-sort="manual"] i { margin-left: 1px; }
+.wl-symbox { display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+.wl-symbox:hover .wl-sym { color: var(--accent); }
+/* Le survol ne doit pas faire clignoter le symbole actif en bleu. */
+.wl-row.active .wl-symbox:hover .wl-sym { color: var(--active-sym); }
+.wl-sym { font-weight: 700; font-size: 13px; line-height: 1.2; opacity: .88; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-name { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-change { display: flex; flex-direction: column; align-items: flex-start; align-self: start; padding-left: 6px; }
+.wl-price, .wl-delta, .wl-chg {
+  text-align: right; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.wl-price { font-size: 13px; align-self: start; line-height: 1.2; }
+.wl-chg { font-size: 12px; text-align: left; }
+.wl-delta { font-size: 12px; text-align: left; }
+.wl-chg.up, .wl-delta.up { color: var(--up); }
+.wl-chg.down, .wl-delta.down { color: var(--down); }
+.wl-acts { display: flex; gap: 3px; justify-content: flex-end; }
+.wl-btn {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 3px;
+  width: 18px; height: 16px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.wl-btn:hover { border-color: var(--accent); color: var(--hover-fg); }
+.wl-btn.on { border-color: var(--accent); color: var(--accent); }
+.wl-foot { padding: 8px 12px; color: var(--dim); font-size: 10px; border-top: 1px solid var(--line); }
+
+/* ── fiche du symbole sélectionné (bas du panneau Favoris) ───── */
+#wl-list { min-height: 48px; }   /* la fiche ne peut pas avaler toute la liste */
+.wl-info {
+  position: relative; flex: none;
+  height: var(--wi-h, 230px);
+  display: flex; flex-direction: column;
+  background: var(--bg2); border-top: 1px solid var(--line);
+  overflow: hidden;
+  transition: height .18s ease;
+}
+.wl-info.resizing { transition: none; }
+.wl-info.collapsed { height: 29px; }
+.wl-info-resize {
+  position: absolute; left: 0; right: 0; top: 0; height: 6px;
+  z-index: 5; cursor: row-resize;
+}
+.wl-info-resize:hover, .wl-info.resizing .wl-info-resize {
+  background: var(--accent); opacity: .6;
+}
+.wl-info.collapsed .wl-info-resize { display: none; }
+.wi-head {
+  flex: none; height: 28px; display: flex; align-items: center; gap: 6px;
+  padding: 0 9px; border-bottom: 1px solid var(--line);
+}
+.wi-title {
+  font-weight: 700; font-size: 11px; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--dim);
+}
+.wi-link { margin-left: auto; font-size: 10px; color: var(--dim); text-decoration: none; }
+.wi-link:hover { color: var(--accent); }
+#wi-collapse {
+  background: none; border: none; color: var(--dim);
+  font-size: 12px; line-height: 1; padding: 0 2px; cursor: pointer;
+}
+#wi-collapse:hover { color: var(--text); }
+.wi-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 12px; }
+.wl-info.collapsed .wi-body { display: none; }
+.wi-sym { font-weight: 700; font-size: 15px; line-height: 1.2; }
+.wi-name { color: var(--dim); font-size: 11px; margin-top: 1px; }
+.wi-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.wi-tags span {
+  font-size: 9px; text-transform: uppercase; letter-spacing: .04em;
+  padding: 2px 5px; border-radius: 3px;
+  color: var(--dim); background: var(--bg3); border: 1px solid var(--line);
+}
+.wi-price-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 8px; }
+.wi-price { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wi-price small { font-size: 11px; font-weight: 400; color: var(--dim); }
+.wi-change { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wi-change.up, .wi-stat b.up { color: var(--up); }
+.wi-change.down, .wi-stat b.down { color: var(--down); }
+.wi-status { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 10px; color: var(--dim); }
+.wi-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--up); }
+.wi-status.closed i { background: var(--dim); }
+.wi-vol { margin-top: 10px; }
+.wi-vol-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wi-vol-cols > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wi-vol-cols > div:last-child { align-items: flex-end; }
+.wi-lab { font-size: 10px; color: var(--dim); }
+.wi-vol-cols b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wi-volbar {
+  display: flex; height: 4px; margin-top: 6px;
+  border-radius: 3px; overflow: hidden; background: var(--bg3);
+}
+.wi-volbar i { display: block; height: 100%; background: #2962ff; }
+.wi-volbar i + i { flex: 1; background: #4aa8c8; opacity: .75; }
+.wi-facts {
+  margin-top: 12px; padding: 9px 10px; border-radius: 6px;
+  background: linear-gradient(135deg, rgba(137, 110, 255, .20), rgba(110, 190, 255, .08));
+  border: 1px solid rgba(150, 130, 255, .25);
+}
+.wi-facts-head {
+  color: #b39aff; font-weight: 700; font-size: 11px;
+  display: flex; align-items: center; gap: 5px;
+}
+.wi-facts p { margin: 5px 0 0; font-size: 11px; line-height: 1.4; }
+.wi-facts a {
+  display: inline-block; margin-top: 5px; font-size: 10px;
+  color: var(--dim); text-decoration: none;
+}
+.wi-facts a:hover { color: var(--accent); }
+.wi-stats { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.wi-stats-title { font-size: 11px; font-weight: 700; margin-bottom: 4px; }
+.wi-stat {
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 3px 0; font-size: 11px;
+}
+.wi-stat span { color: var(--dim); min-width: 0; }
+.wi-stat b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.wi-note { color: var(--dim); font-size: 10px; margin-top: 8px; }
+
+/* ── panneaux ───────────────────────────────────────────────── */
+.panes {
+  flex: 1;
+  display: flex;
+  min-width: 0;   /* sinon le canvas impose sa largeur et repousse Favoris */
+  min-height: 0;
+  position: relative;
+}
+/* En vue « 1 chart », B reste monté et dimensionné mais hors écran :
+   un chart initialisé à 0 px reste vide une fois révélé (Firefox). */
+#paneB.hidden {
+  display: flex !important;
+  position: absolute;
+  left: 100%; top: 0; bottom: 0;
+  width: 50%;
+  visibility: hidden;
+  pointer-events: none;
+}
+.pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+.pane:last-child { border-right: none; }
+/* échelle de temps en bas de chaque chart */
+.pane-ranges {
+  flex: none;
+  height: var(--ranges-h);
+  display: flex;
+  gap: 2px;
+  padding: 3px 6px;
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+}
+.range-btn {
+  flex: none;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--dim);
+  font-size: 12px;
+  padding: 0 5px;
+  cursor: pointer;
+}
+.range-btn:hover { color: var(--text); border-color: var(--line); }
+.range-btn.on {
+  color: var(--tf-on-fg); border-color: var(--line);
+  background: var(--tf-on-bg); font-weight: 600;
+}
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 8px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line-2);   /* séparateur titre / chart */
+  flex: none;
+}
+.sym-btn {
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.sym-btn:hover { color: var(--hover-fg); text-decoration: underline; }
+.sym-name { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 220px; }
+
+/* contrôles de l'en-tête de chart : même hauteur pour tous */
+.tf, .dtype, .scale-btn, .ind-dd-btn { height: 26px; }
+
+/* Sélection rapide du timeframe (copie boutons du menu déroulant) */
+.tf-quick { display: flex; align-items: center; gap: 2px; flex: none; }
+.tf-quick-btn {
+  height: 26px; min-width: 28px; padding: 0 5px; flex: none;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); font-size: 11px; cursor: pointer;
+}
+.tf-quick-btn:hover { color: var(--text); border-color: var(--line-2); }
+.tf-quick-btn.on {
+  color: var(--tf-on-fg); border-color: var(--line);
+  background: var(--tf-on-bg); font-weight: 600;
+}
+
+.tf {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--dim);   /* comme Candles / S : valeur affichée en gris atténué */
+  border-radius: 3px;
+  padding: 3px 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* nombre de charts : grands boutons − / + à la place du select */
+.vbtn {
+  width: 30px; height: 28px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--dim);
+  font-size: 20px; font-weight: 700; line-height: 1;
+  cursor: pointer; padding: 0;
+}
+.vbtn:hover { color: var(--text); border-color: var(--accent); }
+
+/* échelle de prix : normale / logarithmique (un bouton par chart) */
+.scale-btn {
+  flex: none;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--dim);
+  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  min-width: 30px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.scale-btn:hover { color: var(--text); border-color: var(--accent); }
+
+/* Recadre toutes les bougies en laissant 20 % vides à droite */
+.auto-fill-btn {
+  flex: none; height: 26px; min-width: 28px; padding: 3px 5px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); cursor: pointer;
+}
+.auto-fill-btn svg { width: 14px; height: 14px; display: block; }
+.auto-fill-btn:hover { color: var(--text); border-color: var(--line-2); }
+
+/* type d'affichage : une seule icône monochrome (bougies) qui ouvre la liste
+   Candles / Bars / Line. Le select caché garde la valeur pour le layout/tests. */
+.dtype-dd { position: relative; display: flex; flex: none; }
+.dtype-btn {
+  display: flex; align-items: center; gap: 2px;
+  height: 26px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--dim);
+  padding: 3px 5px;
+  cursor: pointer;
+}
+.dtype-btn svg { width: 16px; height: 16px; display: block; }
+.dtype-caret { font-size: 8px; color: var(--dim); }
+.dtype-btn:hover, .dtype-btn.open { color: var(--text); border-color: var(--accent); }
+.dtype-btn.open .dtype-caret { color: var(--text); }
+.dtype-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 104px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  padding: 4px;
+}
+.dtype-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  background: none; border: none;
+  color: var(--text);
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.dtype-item:hover { background: var(--bg3); }
+.dtype-item::before { content: ""; width: 12px; flex: none; }
+.dtype-item.on::before { content: "✓"; color: var(--accent); font-size: 11px; }
+.dtype-item.on { font-weight: 600; }
+.dtype { max-width: 72px; }   /* select caché conservé pour la valeur */
+
+/* indicateurs — liste déroulante (libère de l'espace dans le menu) */
+.ind-dd { position: relative; display: flex; flex: none; }
+.ind-dd-btn {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--dim);
+  border-radius: 3px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ind-dd-btn svg { width: 18px; height: 18px; display: block; }
+.ind-dd-btn:hover { color: var(--text); border-color: var(--dim); }
+.ind-dd-btn.open { color: var(--text); border-color: var(--accent); }
+.ind-dd-caret { font-size: 8px; color: var(--dim); }
+.ind-dd-count {
+  background: none;
+  color: var(--dim);
+  font-size: 10px;
+  min-width: 12px; height: 15px; line-height: 15px;
+  text-align: center;
+  padding: 0;
+}
+.ind-dd-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 160px;
+  max-height: 340px;
+  overflow-y: auto;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  padding: 4px;
+}
+.ind-dd-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  background: none; border: none;
+  color: var(--text);
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.ind-dd-item:hover { background: var(--bg3); }
+.ind-dd-item::before { content: ""; width: 12px; flex: none; }
+.ind-dd-item.on::before { content: "✓"; color: var(--accent); font-size: 11px; }
+.ind-dd-item.on { font-weight: 600; }
+.ind-dd-toggle {
+  flex: 1; min-width: 0;
+  background: none; border: none; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; padding: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ind-dd-gear {
+  flex: none; background: none; border: none; color: var(--dim);
+  font-size: 12px; line-height: 1; padding: 0 2px; cursor: pointer;
+}
+.ind-dd-gear:hover { color: var(--accent); }
+
+/* Paramètres des scripts Pine (input()) — popup ancré au ⚙ du menu */
+.pine-params {
+  position: fixed; z-index: 200;
+  min-width: 300px; max-width: 380px; max-height: 70vh;
+  display: flex; flex-direction: column;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
+  color: var(--text); font-size: 12px;
+}
+.pp-title {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-bottom: 1px solid var(--line);
+  font-weight: 600; color: var(--text);
+}
+.pp-title-close {
+  margin-left: auto; padding: 0 2px;
+  background: none; border: none;
+  color: var(--dim); font-size: 17px; font-weight: 400; line-height: 1;
+  cursor: pointer;
+}
+.pp-title-close:hover { color: var(--text); }
+
+/* Icônes SVG (fermer / réglages) superposées à la légende du panneau Pine
+   (positionnées par app.js) : taille fixe, aucun glyphe de police à aligner. */
+.ind-legend-close, .ind-legend-gear {
+  position: absolute; z-index: 20;
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: none; padding: 0;
+  color: var(--dim); cursor: pointer;
+}
+.ind-legend-close { width: 14px; height: 14px; }
+.ind-legend-gear { width: 15px; height: 15px; }
+.ind-legend-close svg, .ind-legend-gear svg { display: block; pointer-events: none; }
+.ind-legend-close:hover, .ind-legend-gear:hover { color: var(--text); }
+.pp-fields {
+  padding: 6px 10px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.pp-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.pp-name { color: var(--dim); flex: 1; min-width: 0; }
+.pp-row input[type="number"], .pp-row input[type="text"], .pp-row select {
+  width: 104px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 3px; color: var(--text); font-size: 11px; padding: 3px 5px;
+}
+.pp-row input[type="checkbox"] { accent-color: var(--accent); }
+.pp-foot {
+  display: flex; justify-content: flex-end; gap: 6px;
+  padding: 8px 10px; border-top: 1px solid var(--line);
+}
+.pp-foot button {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); font-size: 11px; padding: 4px 10px; cursor: pointer;
+}
+.pp-foot button:hover { color: var(--text); border-color: var(--accent); }
+
+/* Barre flottante de style du dessin sélectionné (clic droit aussi) :
+   une seule ligne d'icônes, poignée de déplacement à gauche. */
+.draw-style-pop {
+  position: fixed; z-index: 210;
+  display: flex; align-items: center; gap: 4px; width: max-content; padding: 5px;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
+  color: var(--text);
+}
+.draw-style-pop.dragging { box-shadow: 0 14px 32px rgba(0, 0, 0, .7); }
+.dsp-drag {
+  width: 30px; height: 30px; flex: none; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); cursor: move; touch-action: none;
+}
+.dsp-drag:hover { color: var(--text); border-color: var(--accent); }
+.dsp-drag svg { width: 16px; height: 16px; }
+.dsp-color-main {
+  width: 24px; height: 24px; flex: none; padding: 0; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 50%;
+}
+.dsp-color-main:hover { border-color: var(--text); }
+.draw-style-pop .dsp-sizes, .draw-style-pop .dsp-lines { display: flex; gap: 4px; }
+.dsp-size, .dsp-line, .dsp-del, .dsp-coord {
+  width: 26px; height: 26px; flex: none; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); cursor: pointer;
+}
+.dsp-size.on, .dsp-line.on, .dsp-coord.on { border-color: var(--accent); color: var(--text); }
+.dsp-size i { display: block; width: 18px; background: currentColor; border-radius: 2px; }
+.dsp-line svg { width: 20px; height: 14px; }
+.dsp-coord svg { width: 16px; height: 16px; }
+.dsp-del { font-size: 13px; }
+.dsp-del:hover, .dsp-coord:hover { color: var(--text); border-color: var(--accent); }
+
+/* Panneau d'édition des coordonnées (prix exact + position UTC) :
+   ancré sous la barre flottante, une ligne par point du dessin. */
+.dsp-coord-panel {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 5;
+  width: 350px; max-width: calc(100vw - 16px);
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 5px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .55); color: var(--text);
+}
+.dsp-coord-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 8px; border-bottom: 1px solid var(--line);
+  font-size: 11px; font-weight: 600; color: var(--dim);
+}
+.dsp-coord-close {
+  background: none; border: none; color: var(--dim); cursor: pointer; font-size: 12px;
+}
+.dsp-coord-close:hover { color: var(--text); }
+.dsp-coord-rows {
+  display: flex; flex-direction: column; gap: 5px;
+  max-height: 240px; overflow-y: auto; padding: 7px 8px;
+}
+.dsp-coord-row {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) 64px 72px;
+  gap: 6px; align-items: center;
+}
+.dsp-coord-n { font-size: 10px; color: var(--dim); }
+.dsp-coord-row input {
+  width: 100%; min-width: 0; padding: 3px 4px; font-size: 11px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); color-scheme: dark;
+}
+:root.theme-light .dsp-coord-row input { color-scheme: light; }
+.dsp-coord-row .dsp-coord-anchor {
+  border-color: var(--line-2); color: var(--text);
+}
+.dsp-coord-date {
+  font-size: 10px; color: var(--dim); text-align: right;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dsp-coord-empty { font-size: 11px; color: var(--dim); padding: 4px 0; }
+.dsp-coord-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; border-top: 1px solid var(--line);
+}
+.dsp-coord-hint { font-size: 10px; color: var(--dim); }
+.dsp-coord-apply {
+  background: var(--accent); border: 1px solid var(--accent); border-radius: 3px;
+  color: #fff; font-size: 11px; padding: 3px 10px; cursor: pointer;
+}
+.dsp-coord-apply:hover { filter: brightness(1.12); }
+
+/* ── comptes utilisateurs ───────────────────────────────────────── */
+.login-overlay {
+  position: fixed; inset: 0; z-index: 500;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 10, 16, .82);
+}
+.login-card {
+  width: 320px; max-width: calc(100vw - 32px);
+  background: var(--bg2); border: 1px solid var(--line-2); border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .7); padding: 24px;
+}
+.login-logo { font-size: 20px; font-weight: 700; letter-spacing: .06em; }
+.login-logo span { color: var(--accent); }
+.login-sub { color: var(--dim); font-size: 12px; margin: 6px 0 18px; }
+.login-card input {
+  display: block; width: 100%; margin-bottom: 8px; padding: 8px 10px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+  color: var(--text); font-size: 13px; color-scheme: dark;
+}
+:root.theme-light .login-card input { color-scheme: light; }
+.login-card button[type="submit"] {
+  width: 100%; padding: 9px; margin-top: 4px; cursor: pointer;
+  background: var(--accent); border: none; border-radius: 4px;
+  color: #fff; font-weight: 600; font-size: 13px;
+}
+.login-link {
+  display: block; margin: 12px auto 0; padding: 2px; cursor: pointer;
+  background: none; border: none; color: var(--dim); font-size: 11px;
+  text-decoration: underline;
+}
+.login-link:hover { color: var(--text); }
+.login-msg { min-height: 16px; margin-top: 8px; color: var(--down); font-size: 11px; }
+
+.account-pop {
+  position: fixed; z-index: 300; width: 280px;
+  max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  overflow-y: auto; padding: 8px;
+  background: var(--bg2); border: 1px solid var(--line-2); border-radius: 6px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .6);
+  color: var(--text); font-size: 12px;
+}
+.account-pop .ap-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 2px 4px 8px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--line); font-weight: 600;
+}
+.account-pop .ap-head button {
+  background: none; border: none; color: var(--dim); cursor: pointer;
+}
+.account-pop > button, .account-pop details summary {
+  display: block; width: 100%; margin: 3px 0; padding: 6px 8px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); cursor: pointer; font-size: 12px; text-align: left;
+}
+.account-pop > button:hover, .account-pop details summary:hover {
+  border-color: var(--accent);
+}
+.account-pop details input {
+  width: 100%; margin: 4px 0; padding: 5px 6px; font-size: 11px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); color-scheme: dark;
+}
+:root.theme-light .account-pop details input { color-scheme: light; }
+.account-pop details button {
+  width: 100%; padding: 5px; cursor: pointer;
+  background: var(--bg3); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); font-size: 11px;
+}
+.account-pop #ap-invite {
+  width: 100%; margin: 3px 0; padding: 6px 8px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); font-size: 12px; text-align: left;
+}
+.account-pop #ap-invite:hover { border-color: var(--accent); }
+.account-pop button.danger { color: var(--down); }
+.account-pop .ap-label {
+  color: var(--dim); font-size: 10px; text-transform: uppercase;
+  letter-spacing: .05em; padding: 6px 4px 3px;
+}
+.ap-list { max-height: 190px; overflow-y: auto; margin: 2px 0 6px; }
+.ap-row {
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 5px; border-bottom: 1px solid var(--line); font-size: 11px;
+}
+.ap-row .ap-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ap-row .ap-tag { color: var(--accent); font-size: 9px; }
+.ap-row button {
+  padding: 2px 5px; font-size: 10px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim);
+}
+.ap-row button:hover { color: var(--text); border-color: var(--accent); }
+.ap-row button.on { color: var(--accent); border-color: var(--accent); }
+.ap-code {
+  color: var(--accent); font-family: monospace; font-size: 13px;
+  padding: 6px 4px; word-break: break-all;
+}
+.ap-code:empty { display: none; }
+.account-pop > button.ap-logoff {
+  display: flex; align-items: center; gap: 7px;
+  margin-top: 10px; padding-top: 8px;
+  border-top: 1px solid var(--line); color: var(--dim);
+}
+.account-pop > button.ap-logoff:hover { color: var(--text); }
+.ap-logoff svg { width: 14px; height: 14px; flex: none; }
+
+/* Onglets Inputs / Style et lignes de style des scripts Pine */
+.pp-tabs {
+  display: flex; gap: 4px; padding: 6px 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pp-tab {
+  background: none; border: none; border-bottom: 2px solid transparent;
+  color: var(--dim); font-size: 11px; font-weight: 600;
+  padding: 5px 10px; cursor: pointer;
+}
+.pp-tab:hover { color: var(--text); }
+.pp-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.pp-panel { overflow-y: auto; }
+.pp-style-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 10px; border-bottom: 1px solid var(--line);
+}
+.pp-style-check { accent-color: var(--accent); flex: none; margin: 0; }
+/* Largeur fixe du bloc de contrôles : toutes les lignes (plots et fills)
+   ont leurs contrôles alignés sur les mêmes colonnes. */
+.pp-style-ctrl {
+  display: flex; align-items: center; gap: 5px; flex: none; width: 250px;
+}
+.pp-style-ctrl select, .pp-style-value {
+  width: 78px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 3px; color: var(--text); font-size: 11px; padding: 3px 4px;
+}
+.pp-style-value { width: 56px; }
+.pp-style-ctrl .pp-style-width { width: 46px; text-align: center; }
+.pp-swatch {
+  width: 30px; height: 22px; flex: none;
+  border: 1px solid var(--line); border-radius: 3px;
+  cursor: pointer; padding: 0;
+}
+.pp-swatch:hover { border-color: var(--accent); }
+/* R : remet UNIQUEMENT la couleur de cette ligne à celle du script. */
+.pp-style-reset {
+  width: 16px; height: 22px; flex: none; padding: 0;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--dim); font-size: 10px; line-height: 1; cursor: pointer;
+}
+.pp-style-reset:hover { border-color: var(--accent); color: var(--text); }
+
+.pane-status { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.pane-status.err { color: var(--down); }
+
+/* ── menu outils de dessin (gauche, repliable) ──────────────── */
+.toolsmenu {
+  flex: none;
+  position: relative;
+  top: 0;   /* cf. .side : évite le décalage -25px de Firefox */
+  /* largeur choisie à la souris, mais jamais plus que l'espace disponible */
+  width: min(var(--tools-w, 132px), calc(100vw - 24px));
+  margin-bottom: var(--ranges-h);   /* s'arrête au bas du graphique */
+  background: var(--bg2);
+  border-right: 1px solid var(--line-2);   /* séparateur un peu plus visible */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width .18s ease;
+}
+.toolsmenu.collapsed { width: 0; border-right: none; }
+/* Indispensable : .tm-cols impose une colonne de 88/96 px minimum, ce qui
+   débordait du panneau et masquait les icônes derrière le chart. */
+.toolsmenu.compact .tm-cols { grid-template-columns: minmax(0, 1fr); }
+/* La largeur est calculée par JS (23 px par icône + 3 px d'écart, 3 px de
+   marge interne) — aucune borne, aucun palier codé en dur. */
+.toolsmenu.resizing { transition: none; }
+.tools-resize {
+  position: absolute; right: 0; top: 0; bottom: 0;
+  width: 6px; z-index: 5; cursor: col-resize;
+}
+.tools-resize:hover, .toolsmenu.resizing .tools-resize { background: var(--accent); opacity: .6; }
+.tm-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex: none; height: 38px;   /* comme .pane-head et .side-head */
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+/* Une colonne : seul le chevron tient. Dès deux colonnes, le titre TOOLS
+   revient avec la même hauteur et les mêmes marges que BOOKMARKS. */
+.toolsmenu.compact .tm-head { padding: 0 4px; }
+.toolsmenu.compact .tm-title { display: none; }
+.toolsmenu.compact.wide .tm-head { padding: 0 10px; }
+/* Même typographie que BOOKMARKS (11 px / 700 / .07em) — la largeur du
+   panneau est majorée par JS quand le titre est affiché. */
+.toolsmenu.compact.wide .tm-title {
+  display: inline; font-size: 11px; letter-spacing: .07em;
+}
+.toolsmenu.compact.wide #tm-collapse { font-size: 12px; padding: 0 2px; }
+.tm-title {
+  font-weight: 700; font-size: 11px;
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--dim);
+}
+#tm-collapse {
+  background: none; border: none;
+  color: var(--dim); cursor: pointer; font-size: 14px;
+  padding: 0 4px;
+}
+#tm-collapse:hover { color: var(--text); }
+.tm-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Grille d'outils : 1 colonne si le panneau est étroit, 2 dès que la largeur
+   le permet (redimensionnable par son bord droit). */
+.tm-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 12px 10px;
+  align-content: start;
+}
+.tm-section { flex: none; min-width: 0; }
+.tm-label {
+  font-size: 10px;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Le nombre d'icônes par ligne s'adapte à la largeur du panneau :
+   2 au minimum (panneau très étroit), puis 3, 4, 5… — sauf quand la
+   hauteur disponible permet d'empiler les 12 outils en UNE SEULE colonne
+   (classe posée par drawings.js ; les icônes restent compactes et centrées). */
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); gap: 4px; }
+/* Nombre de colonnes calculé par JS selon la hauteur disponible : chaque
+   colonne fait 23 px, l'écart entre icônes 3 px. */
+.toolsmenu.compact .tm-grid {
+  grid-template-columns: repeat(var(--tool-cols, 1), 23px);
+  gap: 3px; justify-content: center;
+}
+/* Bouton d'outil 25×25, SVG 22×22 centré (1,5 px de pourtour). */
+.toolsmenu.compact .tm-ico { width: 25px; height: 25px; }
+.toolsmenu.compact .tm-ico svg { width: 22px; height: 22px; }
+.tm-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%; min-width: 0; height: 30px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--dim);
+  cursor: pointer;
+  padding: 0;
+}
+.tm-ico svg { width: 18px; height: 18px; display: block; }
+.tm-ico:hover { color: var(--text); border-color: var(--line); }
+.tm-ico.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Pastilles = boutons (plus de <input type="color"> : rendu/dialogue natif
+   différent sous Firefox). Clic = choisir la couleur ET ouvrir le sélecteur. */
+.tm-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tm-swatch {
+  width: 100%; max-width: 36px; aspect-ratio: 1; height: auto;
+  justify-self: center;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0; cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25);
+}
+.tm-swatch:hover { transform: scale(1.1); }
+.tm-swatch.on { border-color: #fff; box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px rgba(0, 0, 0, .25); }
+.tm-hex {
+  width: 100%; height: 24px; margin-top: 8px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 3px;
+  font-size: 11px; text-align: center; padding: 0 4px;
+}
+.tm-hex:focus { outline: none; border-color: var(--accent); }
+
+/* ── sélecteur de couleur maison (popup unique, cross-browser) ── */
+.cp-pop {
+  position: fixed; z-index: 10000; width: 252px; max-width: calc(100vw - 16px);
+  padding: 10px; background: var(--bg2);
+  border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+  color: var(--text); font-size: 11px;
+}
+.cp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cp-title { font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); }
+.cp-close { background: none; border: none; color: var(--dim); font-size: 13px; cursor: pointer; padding: 0 2px; }
+.cp-close:hover { color: var(--text); }
+.cp-sv {
+  position: relative; height: 120px; border: 1px solid var(--line); border-radius: 4px;
+  cursor: crosshair; touch-action: none;
+  background-image: linear-gradient(to top, #000, rgba(0, 0, 0, 0)),
+                    linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+  background-color: #f00;
+}
+.cp-sv-cur {
+  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+  border: 2px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); pointer-events: none;
+}
+.cp-hue {
+  position: relative; height: 12px; margin-top: 8px;
+  border: 1px solid var(--line); border-radius: 3px;
+  cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #f00 0%, #ff0 16.66%, #0f0 33.33%,
+              #0ff 50%, #00f 66.66%, #f0f 83.33%, #f00 100%);
+}
+.cp-hue-cur {
+  position: absolute; top: -3px; width: 10px; height: 16px; margin-left: -5px;
+  border: 2px solid #fff; border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); pointer-events: none;
+}
+.cp-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.cp-preview {
+  flex: none; width: 34px; height: 28px;
+  border: 1px solid var(--line); border-radius: 3px;
+}
+.cp-hex {
+  flex: 1; min-width: 0; height: 28px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 0 6px; font-size: 12px;
+}
+.cp-hex:focus { outline: none; border-color: var(--accent); }
+.cp-presets { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 10px; }
+.cp-preset {
+  height: 22px; border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, .15); cursor: pointer; padding: 0;
+}
+.cp-preset:hover { outline: 1px solid #fff; }
+.cp-foot { display: flex; gap: 6px; margin-top: 10px; }
+.cp-foot button {
+  flex: 1; height: 26px;
+  background: var(--bg3); color: var(--text);
+  border: 1px solid var(--line); border-radius: 3px;
+  font-size: 11px; cursor: pointer;
+}
+.cp-foot .cp-apply { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* menu contextuel du chart (clic droit) : loupe +/- et reset */
+.chart-menu {
+  position: fixed; z-index: 10001;
+  display: flex; flex-direction: row; gap: 2px;
+  padding: 4px;
+  background: var(--bg2); border: 1px solid var(--line);
+  border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+.chart-menu button {
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; flex: none;
+  background: none; border: none; border-radius: 3px;
+  color: var(--dim); font-size: 11px;   /* même ton que les autres icônes */
+  padding: 6px; cursor: pointer;
+}
+.chart-menu button svg { width: 17px; height: 17px; display: block; }
+.chart-menu button:hover { background: var(--bg3); color: var(--text); }
+.tm-sizes, .tm-linestyles {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px; margin-top: 8px;
+}
+.tm-size {
+  width: 100%; min-width: 0; height: 26px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--dim);
+  cursor: pointer;
+  padding: 0;
+}
+.tm-size i {
+  display: block;
+  background: currentColor;
+  border-radius: 1px;
+  margin: 0 auto;
+  width: 60%; max-width: 16px;
+}
+.tm-size.on { border-color: var(--accent); color: var(--hover-fg); }
+.tm-dash {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-width: 0; height: 26px;
+  background: var(--bg); border: 1px solid var(--line);
+  border-radius: 3px; color: var(--dim);
+  cursor: pointer; padding: 0;
+}
+.tm-dash svg { width: 80%; max-width: 20px; height: 12px; }
+.tm-dots svg { width: 80%; max-width: 20px; height: 12px; }
+.tm-dash:hover, .tm-dash.on { border-color: var(--accent); color: var(--hover-fg); }
+.tm-line-slot {
+  width: 100%; height: 26px;
+  border: 1px dashed var(--line); border-radius: 3px;
+}
+.tm-sel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 4px 8px;
+  flex: none;
+}
+.tm-sel-chip {
+  flex: 1;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-sel-del {
+  background: none; border: none;
+  color: var(--dim); cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+}
+.tm-sel-del:hover { color: var(--down); }
+/* En 1 colonne la puce sélection n'a pas la place pour son libellé : seul le
+   ✕ restait visible et passait pour un résidu. La barre flottante et Suppr
+   couvrent déjà la suppression. */
+.toolsmenu.compact:not(.wide) .tm-sel { display: none; }
+/* Séparation courte et centrée entre la grille d'icônes et les deux boutons. */
+.tm-actions {
+  position: relative;
+  display: flex; gap: 6px; flex: none;
+  padding-top: 10px;
+  /* Compteur au-dessus de la poubelle, les deux centrés même élargi. */
+  flex-direction: column; gap: 4px;
+  justify-content: center; align-items: center;
+}
+/* Même bascule que les icônes : ✕ ALL et ✕ LAST s'empilent aussi quand
+   la hauteur le permet (cf. updateToolsLayout()). */
+.tm-actions.one-col { flex-direction: column; gap: 4px; padding-top: 8px; }
+.tm-actions::before {
+  content: "";
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 60%; height: 1px; background: var(--line-2);
+}
+/* La poubelle est l'unique contenu du bouton ✕ ALL : aucun libellé texte,
+   aucune variante selon le nombre de colonnes (l'infobulle suffit). */
+.tm-actions button {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 25px; height: 25px; margin-inline: 0;
+  padding: 0; background: none;
+  border: 1px solid transparent; border-radius: 4px;
+  color: var(--dim); cursor: pointer;
+}
+.tm-actions button svg { width: 22px; height: 22px; display: block; }
+.tm-actions button:hover { color: var(--text); border-color: var(--line); }
+/* Compteur de dessins : au-dessus de la poubelle en mode 1 colonne. */
+.tm-count {
+  flex: none; margin-inline: 0;
+  font-size: 10px; line-height: 1; color: var(--dim);
+  text-align: center; padding: 0 2px 2px;
+}
+/* ── pied du menu : paramètres de l'application (roue dentée) ── */
+.tm-foot {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 6px 8px 8px;
+}
+.pane-settings { display: flex; flex: none; }
+.tm-gear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--dim);
+  cursor: pointer;
+  padding: 2px;
+}
+.tm-gear svg { width: 16px; height: 16px; flex: none; }
+.tm-gear:hover { border-color: var(--line); }
+.tm-gear:hover { color: var(--text); }
+.tm-gear.on { color: var(--accent); }
+/* Paramètres : popup Ancré à la roue dentée de l'en-tête de chart */
+.tm-settings {
+  position: fixed; z-index: 10002;
+  width: 184px;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+#tm-foot:empty { display: none; }
+.tm-param {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.tm-param input[type="checkbox"] {
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.tm-param-color { justify-content: space-between; }
+.tm-param-ctrl { display: flex; align-items: center; gap: 5px; }
+.tm-param-toggle { justify-content: space-between; }
+/* la case occupe la même position que le carré de couleur (le R reste à droite) */
+.tm-param-toggle .tm-param-ctrl { justify-content: flex-start; min-width: 37px; }
+.tm-param-check {
+  width: 16px; height: 16px;
+  display: flex; align-items: center; justify-content: center;
+}
+.tm-param-swatch {
+  width: 16px; height: 16px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  cursor: pointer; padding: 0;
+}
+.tm-param-swatch:hover { border-color: var(--accent); }
+.tm-param-reset {
+  width: 16px; height: 16px; line-height: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--dim);
+  font-size: 10px; font-weight: 700;
+  padding: 0; cursor: pointer;
+}
+.tm-param-reset:hover { color: var(--accent); border-color: var(--accent); }
+/* Right space : valeur numérique en % (largeur du popup reste compacte) */
+.tm-param-number { justify-content: space-between; }
+.tm-param-number input[type="number"] {
+  width: 38px; height: 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 11px;
+  padding: 0 2px;
+  text-align: right;
+  cursor: pointer;
+  -moz-appearance: textfield;   /* pas de flèches +/− (Firefox) */
+  appearance: textfield;
+}
+.tm-param-number input[type="number"]::-webkit-inner-spin-button,
+.tm-param-number input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.tm-param-number input[type="number"]:focus { outline: none; border-color: var(--accent); }
+.tm-param-unit { color: var(--dim); font-size: 10px; }
+
+/* ── chart ──────────────────────────────────────────────────── */
+.chart-wrap { flex: 1; min-width: 0; min-height: 0; position: relative; }
+.chart { width: 100%; height: 100%; }
+
+/* ── statusbar ──────────────────────────────────────────────── */
+.statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 11px;
+}
+/* horodatage de mise à jour : aligné sur l'échelle de temps, à droite */
+#src {
+  position: fixed;
+  right: 12px;
+  bottom: calc(26px + var(--ranges-h) / 2 - 8px);
+  z-index: 5;
+  pointer-events: none;
+  color: var(--dim);
+  font-size: 11px;
+}
+/* barre d'état repliée quand il n'y a aucun message : on récupère la hauteur */
+.statusbar.no-msg { height: 0; padding: 0; border-top: none; overflow: visible; }
+body.no-status #src { bottom: calc(var(--ranges-h) / 2 - 8px); }
+body.no-status .side,
+body.no-status .toolsmenu { bottom: var(--ranges-h); }
+#msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#msg.warn { color: var(--warn); }
+#msg.err { color: var(--down); }
+
+/* ── responsive ─────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .panes { flex-direction: column; }
+  /* en mode 2 charts empilés, les deux panneaux gardent une hauteur visible */
+  .pane { min-height: 180px; }
+  /* empilé : B hors écran sous A, toujours avec sa hauteur */
+  #paneB.hidden { left: 0; top: 100%; bottom: auto; width: 100%; height: 50%; }
+  /* grilles encore plus compactes quand le panneau est étroit */
+  .tm-cols { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
+  .pane { border-right: none; border-bottom: 1px solid var(--line); }
+  .brand small { display: none; }
+  .sym-name { max-width: 110px; }
+  /* le panneau Favoris passe en superposition (il ne réduit plus le chart) */
+  .side {
+    position: fixed;
+    top: 84px; bottom: calc(26px + var(--ranges-h)); right: 0;
+    margin-bottom: 0;
+    width: var(--side-w, 260px);
+    z-index: 40;
+    box-shadow: -6px 0 18px rgba(0, 0, 0, .4);
+  }
+  .side.collapsed { width: 0; box-shadow: none; }
+  /* le menu outils (gauche) passe aussi en superposition */
+  .toolsmenu {
+    position: fixed;
+    top: 84px; bottom: calc(26px + var(--ranges-h)); left: 0;
+    margin-bottom: 0;
+    /* en superposition : reste dans la fenêtre, même après redimensionnement */
+    width: min(var(--tools-w, 132px), calc(100vw - 24px));
+    z-index: 40;
+    box-shadow: 6px 0 18px rgba(0, 0, 0, .4);
+  }
+  .toolsmenu.collapsed { width: 0; box-shadow: none; }
+}

@@ -1,0 +1,252 @@
+/* TradeIt Sites: same-origin market relay; workspace saved on this device. */
+window.TD = (() => {
+  "use strict";
+
+  const TF_STOCK = ["15m", "30m", "1h", "4h", "1d", "1wk", "1mo"];
+  const TF_FOREX = ["1d","1wk","1mo"];
+  const TF_CRYPTO = ["15m", "30m", "1h", "4h", "1d", "1w", "1M"];
+  const DATA_PREFIX = "tradeit.workspace.v1:";
+  function dataRoot() { return ""; }
+
+  async function fetchJson(url, ms = 12000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const res = await fetch(url, {signal: ctrl.signal, cache:"no-store"});
+      const data = await res.json();
+      if (!res.ok || !data) throw new Error(data?.error || "Market data is unavailable");
+      return data;
+    } finally { clearTimeout(timer); }
+  }
+
+  function isCrypto(sym, cls) {
+    return cls === "crypto" || /^[A-Z0-9]{2,15}(USDT|USDC|USD|BUSD|BTC|ETH|BNB)$/.test(sym || "");
+  }
+
+  /** Indice Yahoo : symbole préfixé « ^ » (^GSPC, ^FCHI, ^GDAXI…). */
+  function isIndex(sym) {
+    return /^\^/.test(sym || "");
+  }
+
+  /** Paire de change Yahoo : suffixe « =X » (EURCHF=X, USDCHF=X). */
+  function isForex(sym, cls) {
+    return cls === "forex" || /^[A-Z]{3,6}=X$/.test(sym || "");
+  }
+
+  /** Yahoo note USD/CHF « CHF=X » (3 lettres) : on normalise en « USDCHF=X »
+      pour que le symbole affiché soit explicite. Les paires à 6 lettres
+      (EURCHF=X) sont déjà au bon format. */
+  function mapForex(sym) {
+    const m = /^([A-Z]{3})=X$/.exec(sym || "");
+    return m ? "USD" + m[1] + "=X" : sym;
+  }
+
+  /** Paires servies par Bitstamp (toutes les …USD et …BTC, historique 2012)
+      — les autres restent sur Binance. */
+  function isBitstamp(sym) {
+    return /^[A-Z]{3,10}(USD|BTC)$/.test(sym || "") &&
+      !["EURUSD", "GBPUSD", "SGDUSD", "USDUSD"].includes(sym);
+  }
+
+  /** « BTC-USD » (Yahoo) → « BTCUSDT » (Binance) — les paires crypto de
+      Yahoo sont peu liquides en intraday, Binance est la source crypto. */
+  function mapCrypto(sym) {
+    const m = /^[A-Z0-9]+-USD$/.test(sym || "") ? sym.replace("-USD", "") + "USDT" : sym;
+    return m;
+  }
+
+  /** Recherche de symboles (Yahoo v1/finance/search, relayée /s). */
+  function search(q) {
+    const value=String(q||"").trim().slice(0,80);
+    const t=value.toUpperCase();
+    const currencies=window.TradeItForexSearch?.find(value)||[];
+    const equities=window.TradeItStockSearch?.find(value)||[];
+    const liquid=[["BTC","Bitcoin"],["ETH","Ethereum"],["SOL","Solana"],["XRP","XRP"],["ADA","Cardano"],["DOGE","Dogecoin"],["LTC","Litecoin"],["LINK","Chainlink"],["AVAX","Avalanche"],["BCH","Bitcoin Cash"]];
+    const crypto=liquid.flatMap(([code,name])=>[code,code+"USDT",code+"USD",name.toUpperCase()].includes(t)?
+      [{s:code+(t===code+"USD"?"USD":"USDT"),n:name+" / "+(t===code+"USD"?"USD":"Tether"),t:"CRYPTO",e:t===code+"USD"?"Bitstamp":"Binance"}]:[]);
+    const fiatExact=currencies.find(r=>r.s===t || r.s.replace("=X","")===t.replace(/[ /-]/g,""));
+    const local=fiatExact?[fiatExact,...currencies.filter(r=>r!==fiatExact),...equities,...crypto]:[...crypto,...currencies,...equities];
+    const unique=rows=>{const seen=new Set();return rows.filter(r=>r?.s&&!seen.has(r.s)&&(seen.add(r.s),true)).slice(0,12);};
+    if(local.length)return Promise.resolve({ok:true,results:unique(local)});
+    const direct=/^(?:[A-Z0-9]{2,14}:)?[A-Z][A-Z0-9.-]{0,19}$/.test(t)&&!/\.$/.test(t);
+    const ticker={s:t,n:"Try ticker "+t+" · unverified listing",t:isCrypto(t)?"CRYPTO":"EQUITY",e:""};
+    return fetchJson(dataRoot()+"/s?q="+encodeURIComponent(value),2000)
+      .then(res=>({ok:true,results:unique([...(res.results||[]),...(direct?[ticker]:[])])}))
+      .catch(()=>({ok:true,results:direct?[ticker]:[]}));
+  }
+
+  /** Bougies Yahoo (actions/ETF/indices) — /q/<SYM>?interval=[&range=].
+      La période max est clampée côté serveur selon l'intervalle. */
+  function yahoo(sym, interval, ms) {
+    return fetchJson(dataRoot() + "/q/" + encodeURIComponent(sym) + "?interval=" + interval, ms || 30000);
+  }
+
+  /** Bougies Binance (crypto) — /b/<SYM>?interval=&limit= (1000 max). */
+  function binance(sym, interval, limit, ms) {
+    return fetchJson(dataRoot() + "/b/" + encodeURIComponent(sym)
+      + "?interval=" + interval + "&limit=" + (limit || 1000), ms || 30000);
+  }
+
+  const alphaVault = window.TradeItKeyVault.open();
+  const ALPHA_FUNCTION = {"1d":"TIME_SERIES_DAILY","1wk":"TIME_SERIES_WEEKLY","1mo":"TIME_SERIES_MONTHLY"};
+  const alphaKeyReady = alphaVault.ready;
+  const alphaKey = alphaVault.get;
+  const setAlphaKey = alphaVault.set;
+  async function testAlphaKey() {
+    await alphaKeyReady();
+    const key=alphaKey();
+    if(!key)throw Error("Save a key before testing.");
+    await alphaCandles("IBM","1d",key);
+  }
+  async function alphaCandles(sym, interval, key) {
+    const query = new URL("https://www.alphavantage.co/query");
+    query.search = new URLSearchParams({function:ALPHA_FUNCTION[interval],symbol:sym,apikey:key});
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    let j;
+    try {
+      const response = await fetch(query,{signal:ctrl.signal,cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+      if (!response.ok) throw new Error("Alpha Vantage is unavailable");
+      j = await response.json();
+    } catch {
+      throw new Error("Alpha Vantage is unavailable");
+    } finally { clearTimeout(timer); }
+    const series = Object.entries(j || {}).find(([label,value])=>/time series/i.test(label)&&typeof value==="object")?.[1];
+    if (!series) throw new Error("Alpha Vantage returned no data. Check the key, symbol or usage limit.");
+    const bars = Object.entries(series).flatMap(([day,b])=>{
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !b) return [];
+      const [t,o,h,l,c,v] = [Date.parse(day+"T00:00:00Z")/1000, ...["1. open","2. high","3. low","4. close","5. volume"].map(k=>Number(b[k]))];
+      return [t,o,h,l,c,v].every(Number.isFinite) && v>=0 && h>=Math.max(o,c) && l<=Math.min(o,c) ? [{t,o,h,l,c,v}] : [];
+    }).sort((a,b)=>a.t-b.t).slice(-2500);
+    if (!bars.length) throw new Error("Alpha Vantage returned no chart data");
+    return {ok:true,symbol:sym,interval,source:"Alpha Vantage",asOf:bars.at(-1).t,bars};
+  }
+  function marketBars(j) {
+    if (!j.ok || !Array.isArray(j.bars) || !j.bars.length) throw new Error(j.error || "Market data is unavailable");
+    return {
+      meta:{symbol:j.symbol,currency:j.currency || "",interval:j.interval,range:j.range,source:j.source,asOf:j.asOf,referenceOnly:j.referenceOnly===true},
+      bars:j.bars.map(b=>({timestamp:b.t*1000,open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v}))
+    };
+  }
+  async function loadCandles(sym, cls, interval) {
+    if (isForex(sym,cls) && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
+    const crypto = isCrypto(sym,cls);
+    if(!crypto)await alphaKeyReady();
+    const s = crypto ? mapCrypto(sym) : sym;
+    try {
+      return marketBars(await (crypto ? binance(s,interval,isBitstamp(s)?6000:1000,45000) : yahoo(sym,interval,3500)));
+    } catch (primaryError) {
+      if (crypto && window.TradeItBrowserMarket) return marketBars(await window.TradeItBrowserMarket.crypto(s,interval,1000));
+      const key = alphaKey();
+      if (!key || crypto || isIndex(sym) || isForex(sym,cls) || !Object.hasOwn(ALPHA_FUNCTION,interval) || !/^[a-z0-9.\-]{1,25}$/i.test(sym)) throw primaryError;
+      return marketBars(await alphaCandles(sym,interval,key));
+    }
+  }
+
+  /** Cotations en lot pour la watchlist — /wl?s=<actions,ETF>&x=<crypto>.
+      Renvoie {ok, quotes: {SYM: {p, chg, t} | null}} (null = indisponible) :
+      p = dernière clôture, chg = variation vs clôture précédente (1j). */
+  function loadQuotes(stocks, crypto) {
+    stocks = stocks || [];
+    crypto = crypto || [];
+    if (!stocks.length && !crypto.length) {
+      return Promise.resolve({ ok: true, quotes: {} });
+    }
+    let url = dataRoot() + "/wl?s=" + encodeURIComponent(stocks.join(","));
+    if (crypto.length) url += "&x=" + encodeURIComponent(crypto.join(","));
+    return fetchJson(url, 30000).catch(()=>({ok:true,quotes:{}})).then(async result=>{
+      const api = window.TradeItBrowserMarket;
+      for (const [symbols,kind] of [[crypto,"crypto"],[stocks,"stock"]]) {
+        await Promise.all(symbols.slice(0,12).filter(s=>!result.quotes[s]).map(async sym=>{
+          try{
+            if (isForex(sym) && window.TradeItForex) {
+              result.quotes[sym]=await window.TradeItForex.quote(sym);
+            } else if (kind==="stock" && api) {
+              const q=await api.info(sym);
+              if(q?.ok && Number.isFinite(q.price)) result.quotes[sym]={p:q.price,chg:q.change,t:0};
+            }else if(api && kind==="crypto"){
+              const {bars}=await api.crypto(sym,"1d",2), a=bars.at(-1), b=bars.at(-2);
+              if(a) result.quotes[sym]={p:a.c,chg:b?.c ? a.c/b.c-1 : null,t:a.t};
+            }
+          }catch{}
+        }));
+      }
+      return result;
+    });
+  }
+
+  // No accounts or private data on the public host.
+  function fileKey(file) {
+    if (!/^(watchlist|prefs|layout)\.json$|^drawings\/[a-z0-9^=!:._-]{1,100}\.json$/i.test(file))
+      throw new TypeError("Invalid workspace file");
+    return DATA_PREFIX + file;
+  }
+  async function postSave(file, content) {
+    localStorage.setItem(fileKey(file), content);
+    return {ok:true};
+  }
+  async function getSave(file) {
+    return JSON.parse(localStorage.getItem(fileKey(file)) || "null");
+  }
+
+  // ── fichier « valeur » : UN FICHIER PAR SYMBOLE ───────────────
+  // data/drawings/<SYM>.json →
+  //   { "symbol": "AAPL", "notes": "…",
+  //     "tf": { "1d": [dessins], "4h": [dessins], … } }
+  // Dessins du symbole (par timeframe) + autres infos (notes…).
+  // Remplace l'ancien format <SYM>__<TF>.json (migration one-shot
+  // via migrateValueFile si le nouveau fichier n'existe pas).
+  function emptyValueFile(sym) {
+    return { symbol: sym, notes: "", tf: {} };
+  }
+  /** Charge le fichier valeur d'un symbole (null si absent). */
+  function loadValueFile(sym) {
+    return getSave("drawings/" + sym + ".json").catch(() => null);
+  }
+  /** Enregistre le fichier valeur entier (moteur 8805). */
+  function saveValueFile(sym, obj) {
+    return postSave("drawings/" + sym + ".json", JSON.stringify(obj, null, 2));
+  }
+  /** Migration one-shot : anciens fichiers <SYM>__<TF>.json →
+      nouveau fichier par valeur (si celui-ci n'existe pas). */
+  function migrateValueFile(sym, cls) {
+    const tfs = isCrypto(sym, cls) ? TF_CRYPTO : TF_STOCK;
+    const obj = emptyValueFile(sym);
+    return Promise.all(tfs.map(tf =>
+      getSave("drawings/" + sym + "__" + tf + ".json").catch(() => null)
+        .then(j => {
+          // fichiers legacy (par TF) → dessins partagés (clé « * »,
+          // 12/11/2026) — fusion dédupliée par id
+          if (Array.isArray(j) && j.length) {
+            obj.tf["*"] = obj.tf["*"] || [];
+            j.forEach(d => {
+              if (d && d.id && !obj.tf["*"].some(x => x.id === d.id)) obj.tf["*"].push(d);
+            });
+          }
+        })
+    )).then(() => {
+      // Le fichier par symbole est créé TOUJOURS (même vide) : le
+      // prochain chargement le trouve (200) et cette recherche des
+      // fichiers legacy ne se refait plus. Legacy présent → migré.
+      return saveValueFile(sym, obj).catch(() => null);
+    }).then(() => obj);
+  }
+
+  /** Temps local lisible (ts en secondes epoch). */
+  function tsFr(tsSec) {
+    if (!tsSec) return "";
+    const d = new Date(tsSec * 1000);
+    const p = n => String(n).padStart(2, "0");
+    return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + String(d.getFullYear()).slice(2)
+      + " " + p(d.getHours()) + "h" + p(d.getMinutes());
+  }
+
+  return {
+    TF_STOCK, TF_CRYPTO, TF_FOREX,
+    dataRoot, fetchJson,
+    isCrypto, isIndex, isForex, isBitstamp, mapCrypto, mapForex,
+    search, yahoo, binance,
+    loadCandles, loadQuotes, alphaKey, alphaKeyReady, setAlphaKey, testAlphaKey, postSave, getSave, tsFr,
+    emptyValueFile, loadValueFile, saveValueFile, migrateValueFile
+  };
+})();

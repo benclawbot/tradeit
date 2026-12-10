@@ -1,0 +1,5 @@
+import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
+const env={window:{}};for(const f of ['stock-directory','stock-search'])vm.runInNewContext(fs.readFileSync(new URL('../dist/js/'+f+'.js',import.meta.url),'utf8'),env);
+const find=env.window.TradeItStockSearch.find;assert(env.window.TradeItStockDirectory.length>9000);
+for(const [q,s]of [['AAPL','AAPL'],['Apple','AAPL'],['BerKshire Hathaway','BRK-B'],['BRK.B','BRK-B'],['VOO','VOO'],['Nestle','NESN.SW'],['LVMH','MC.PA'],['Hermes','RMS.PA'],['loreal','OR.PA'],['Microsoft','MSFT'],['ASML.AS','ASML.AS'],['google','GOOGL'],['Nvidia','NVDA']])assert(find(q).some(v=>v.s===s),q);assert.equal(find('VOO')[0].t,'ETF');assert.equal(find('AAPL')[0].s,'AAPL');assert.equal(find('NESN.SW')[0].e,'SIX');assert.equal(find('ZXQZX.SW')[0].n.includes('unverified'),true);assert.equal(find('https://fake invalid').length,0);assert.equal(find('').length,0);
+console.log('SEC US issuer directory, curated ETFs and world listings: ticker, issuer, aliases, class shares, diacritics and transparent unverified candidates verified.');
