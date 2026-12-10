@@ -12,6 +12,7 @@ test('Portfolio saves a cash entry, exports it, previews a merge, then reloads p
  await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
  let p=await open(page);
  await p.getByRole('button',{name:'Transactions',exact:true}).click();await p.getByRole('button',{name:'Add entry',exact:true}).click();
+ await expect(p.getByLabel('Entry type')).toHaveValue('buy');await p.getByLabel('Entry type').selectOption('deposit');
  await p.getByLabel('Date',{exact:true}).fill('2025-10-02');await p.getByLabel('Amount (CHF)',{exact:true}).fill('1500');
  await p.getByRole('button',{name:'Save entry',exact:true}).click();
  await expect(p).toContainText('Entry saved on this device');
@@ -48,4 +49,47 @@ test('a holding opens only that asset’s editable transactions on desktop and p
  await p.locator('article').first().getByRole('button',{name:'Edit',exact:true}).click();
  await expect(p.getByRole('heading',{name:'Edit entry'})).toBeVisible();
  await expect(p.getByLabel('Price per unit (CHF)',{exact:true})).toHaveValue('105');
+});
+
+test('native quote is an editable Buy default and Sell all cannot exceed recorded units',async({page,site})=>{
+ await page.addInitScript(()=>{
+  const orig=window.fetch;
+  window.fetch=(input,opts)=>{
+   const u=new URL(typeof input==='string'?input:(input.url??input),location.origin);
+   if(u.hostname==='scanner.tradingview.com'&&u.pathname==='/symbol'){
+    const s=(u.searchParams.get('symbol')||'').split(':').at(-1);
+    if(s==='GOOGL')return Promise.resolve(Response.json({name:s,description:'Alphabet',currency:'USD',exchange:'NASDAQ',close:182.5,time:Math.floor(Date.now()/1000)}));
+   }
+   if(u.hostname==='api.frankfurter.dev'&&u.pathname==='/v2/rates')return Promise.resolve(Response.json([{base:'USD',quote:'CHF',rate:.9,date:u.searchParams.get('to')}]));
+   return orig(input,opts);
+  };
+ });
+ await page.goto(site.url);let p=await open(page);
+ await p.getByRole('button',{name:'Transactions',exact:true}).click();
+ await p.getByRole('button',{name:'Add entry',exact:true}).click();
+ await expect(p.getByLabel('Entry type')).toHaveValue('buy');
+ const field=p.getByLabel('Ticker (include exchange if needed)',{exact:true});
+ await field.fill('Goo');
+ await p.getByRole('button',{name:/GOOGL.*Alphabet/i}).first().click();
+ await expect(p.getByLabel('Price per unit (USD)',{exact:true})).toHaveValue('182.5');
+ await p.getByLabel('Price per unit (USD)',{exact:true}).fill('180');
+ await p.getByLabel('Units',{exact:true}).fill('2');
+ await p.getByRole('button',{name:'Save entry',exact:true}).click();
+ await expect(p.locator('article')).toContainText('2 × 180 USD');
+ await p.getByRole('button',{name:'Overview',exact:true}).click();
+ await p.getByRole('button',{name:/View and edit .*GOOGL transactions/}).click();
+ await p.getByRole('button',{name:'Add entry',exact:true}).click();
+ await p.getByLabel('Entry type').selectOption('sell');
+ await expect(p.getByLabel('Units',{exact:true})).toHaveAttribute('max','2');
+ await expect(p.getByLabel('Price per unit (USD)',{exact:true})).toHaveValue('182.5');
+ await p.getByLabel('Units',{exact:true}).fill('3');
+ await p.getByRole('button',{name:'Save entry',exact:true}).click();
+ await expect(p).toContainText('You can sell at most 2 units');
+ await p.getByLabel('Sell all available units',{exact:true}).check();
+ await expect(p.getByLabel('Units',{exact:true})).toHaveValue('2');
+ await p.getByRole('button',{name:'Save entry',exact:true}).click();
+ await expect(p.locator('article')).toHaveCount(2);
+ await expect(p.locator('article').first()).toContainText('2 × 182.5 USD');
+ await p.getByRole('button',{name:'Overview',exact:true}).click();
+ await expect(p).toContainText('No open positions.');
 });

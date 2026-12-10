@@ -1,9 +1,26 @@
-// Personal, device-only records. Never places an order or requests market data.
+// Personal records stay on-device; only selected ticker quotes and reference rates use a provider.
 (function(root){
 'use strict';
 const KEY='tradeit.personal-portfolio.v1',kinds=['deposit','withdraw','buy','sell','dividend','fee','mark'],currencies=['CHF','EUR','USD','GBP','JPY','CAD','AUD','SEK','NOK','DKK','HKD','SGD','NZD'];
 const finite=n=>typeof n==='number'&&Number.isFinite(n),dateOK=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 const today=()=>new Date().toLocaleDateString('sv-SE'),empty=()=>({version:1,base:'CHF',entries:[]}),asset=k=>['buy','sell','mark','dividend'].includes(k),trade=k=>k==='buy'||k==='sell',dayN=d=>Date.parse(d+'T00:00:00Z')/86400000;
+function fx(e,base){
+ const currency=e.quoteCurrency??e.currency??base,rate=e.fxRate===undefined&&currency===base?1:e.fxRate;
+ if(e.quoteCurrency!==undefined&&e.currency!==undefined&&e.quoteCurrency!==e.currency)throw Error('Conflicting quote currencies.');
+ if(typeof currency!=='string'||!(/^[A-Z]{3}$/.test(currency)||['USDT','USDC','FDUSD','TUSD','PYUSD','USDP'].includes(currency))||e.currency===null||e.quoteCurrency===null)throw Error('Invalid quote currency.');
+ if(!finite(rate)||rate<=0||(currency===base&&rate!==1))throw Error('Enter a positive historical FX rate; base-currency entries use 1.');
+ if(e.fxDate!==undefined&&(!dateOK(e.fxDate)||e.fxDate>e.date))throw Error('FX reference date must be on or before the transaction.');
+ if(e.fxSource!==undefined&&(typeof e.fxSource!=='string'||e.fxSource.length>160||!e.fxSource.trim()))throw Error('Invalid FX source.');
+ return {currency,rate};
+}
+function available(book,symbol,date,editId){
+ if(!dateOK(date)||!symbol)return 0;
+ const at=editId?book.entries.findIndex(e=>e.id===editId):-1,pos=at<0?book.entries.length:at;
+ let held=0,min=Infinity;
+ const rows=book.entries.map((e,i)=>({e,i})).filter(({e,i})=>i!==at&&e.symbol===symbol&&trade(e.kind)).sort((a,b)=>a.e.date.localeCompare(b.e.date)||a.i-b.i);
+ for(const {e,i} of rows){const later=e.date>date||(e.date===date&&i>=pos);if(later)min=Math.min(min,held);held+=(e.kind==='buy'?1:-1)*e.qty;if(later)min=Math.min(min,held);}
+ return Math.max(0,Math.min(held,min));
+}
 function check(e){
  if(!e||!kinds.includes(e.kind)||!dateOK(e.date)||!finite(e.amount)||e.amount<=0)throw Error('Enter a valid date and positive amount or unit price.');
  if(asset(e.kind)&&(typeof e.symbol!=='string'||!/^[A-Z0-9^][A-Z0-9^.:_!=/+-]{0,59}$/.test(e.symbol)))throw Error('Enter a ticker such as NESN.SW or BTC-USD.');
@@ -13,7 +30,7 @@ function check(e){
 }
 function calculate(book,asOf=today()){
  if(book.version!==1||!currencies.includes(book.base)||!Array.isArray(book.entries)||book.entries.length>25000)throw Error('Unrecognized portfolio format. Your saved records have not been changed.');
- const ids=new Set();book.entries.forEach(e=>{check(e);if(typeof e.id!=='string'||!e.id||ids.has(e.id))throw Error('Invalid transaction identity.');ids.add(e.id)});
+ const ids=new Set();book.entries.forEach(e=>{check(e);fx(e,book.base);if(typeof e.id!=='string'||!e.id||ids.has(e.id))throw Error('Invalid transaction identity.');ids.add(e.id)});
  const entries=book.entries.filter(e=>e.date<=asOf).slice().sort((a,b)=>a.date.localeCompare(b.date)),hold=new Map(),curve=[];
  let cash=0,flows=0,realized=0,dividends=0,fees=0,standaloneFees=0;
  function valuation(date){let mv=0,unrealized=0,stale=false,missing=false;const holdings=[];for(const [symbol,h] of hold){if(h.qty<=0)continue;
@@ -21,7 +38,7 @@ function calculate(book,asOf=today()){
   const value=h.qty*h.price,age=dayN(date)-dayN(h.markDate);mv+=value;unrealized+=value-h.cost;stale||=age>7;
   holdings.push({...h,symbol,value,age,average:h.cost/h.qty,unrealized:value-h.cost});
  }return {cash,flows,realized,dividends,fees,standaloneFees,equity:missing?null:cash+mv,gain:missing?null:cash+mv-flows,unrealized:missing?null:unrealized,holdings,stale,missing}}
- for(let i=0;i<entries.length;i++){const e=entries[i],{kind:k,amount:a,qty:q}=e,f=e.fee||0;
+ for(let i=0;i<entries.length;i++){const e=entries[i],{kind:k,qty:q}=e,rate=fx(e,book.base).rate,a=e.amount*rate,f=(e.fee||0)*rate;
   const h=hold.get(e.symbol)||{qty:0,cost:0,price:null,markDate:null,source:''};if(asset(k))hold.set(e.symbol,h);
   if(k==='deposit'||k==='withdraw'){const flow=(k==='deposit'?1:-1)*a;flows+=flow;cash+=flow}
   if(k==='dividend'){cash+=a;dividends+=a}
@@ -42,8 +59,8 @@ function importPreview(book,raw){
  if(typeof raw!=='string'||raw.length>cap)throw Error('Choose a portfolio JSON file smaller than 6 MiB.');
  const doc=JSON.parse(raw.replace(/^\uFEFF/,''));if(doc?.format!==FORMAT||doc.version!==1)throw Error('Unrecognized portfolio backup format or version.');
  const other=doc.portfolio;calculate(other,'9999-12-31');if(other.base!==book.base)throw Error('Currency mismatch: this backup is '+other.base+'; the portfolio is '+book.base+'. No currency conversion is performed.');
- const keys=['id','date','kind','symbol','qty','amount','fee','source'];
- const sign=e=>JSON.stringify(keys.map(k=>e[k]??null));
+ const keys=['id','date','kind','symbol','qty','amount','fee','source','quoteCurrency','currency','fxRate','fxDate','fxSource'];
+ const sign=e=>JSON.stringify([...keys.slice(0,8).map(k=>e[k]??null),fx(e,book.base).currency,fx(e,book.base).rate,e.fxDate??null,e.fxSource??null]);
  const known=new Map(book.entries.map(e=>[e.id,sign(e)])),add=[];let duplicates=0;
  if(Object.keys(other).some(k=>!['version','base','entries'].includes(k)))throw Error('Unknown portfolio fields.');
  for(const e of other.entries){
@@ -52,13 +69,13 @@ function importPreview(book,raw){
  }
  const next={...book,entries:[...book.entries,...add]};calculate(next,'9999-12-31');return {next,added:add.length,duplicates};
 }
-function csv(book){calculate(book,'9999-12-31');const out=[['ID','Date','Type','Symbol','Quantity','Amount or unit price','Fee','Base currency','Source']];
- for(const e of book.entries)out.push([e.id,e.date,e.kind,e.symbol,e.qty,e.amount,e.fee,book.base,e.source]);
+function csv(book){calculate(book,'9999-12-31');const out=[['ID','Date','Type','Symbol','Quantity','Amount or unit price','Fee (quote)','Base currency','Source','Quote currency','Base per quote','FX date','FX source','Amount or unit price (base)','Fee (base)']];
+ for(const e of book.entries)out.push([e.id,e.date,e.kind,e.symbol,e.qty,e.amount,e.fee,book.base,e.source,fx(e,book.base).currency,fx(e,book.base).rate,e.fxDate,e.fxSource,e.amount*fx(e,book.base).rate,(e.fee||0)*fx(e,book.base).rate]);
  const cell=v=>{let a=String(v??'');if(/^[\s]*[=+@-]|^[\t\r\n]/.test(a))a="'"+a;return '"'+a.replace(/"/g,'""')+'"'};
  return out.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
 }
 function mount(host,hooks={}){
- const doc=host.ownerDocument||root.document;const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n};let disposed=false,tab='overview',assetFilter='',edit=null,baseRaw=null,book=null,remove=null,storageError=false;
+ const doc=host.ownerDocument||root.document;const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n};let epoch=0,disposed=false,tab='overview',assetFilter='',edit=null,baseRaw=null,book=null,remove=null,storageError=false;
  const shell=el('section');shell.className='ti-portfolio';host.replaceChildren(shell);
  const nav=el('nav'),body=el('div'),msg=el('p');nav.setAttribute('aria-label','Portfolio sections');msg.setAttribute('role','status');shell.append(nav,body,msg);
  function say(t){msg.textContent=t;hooks.announce?.(t)}
@@ -76,7 +93,7 @@ function mount(host,hooks={}){
   if(!disposed){edit=null;remove=null;draw();say(message)}
  }
  const fmt=(v,d=2)=>v===null?'Unavailable':v.toLocaleString(undefined,{maximumFractionDigits:d}),money=v=>v===null?'Unavailable':fmt(v)+' '+book.base;
- function draw(){if(disposed)return;nav.replaceChildren();body.replaceChildren();msg.textContent='';
+ function draw(){if(disposed)return;epoch++;nav.replaceChildren();body.replaceChildren();msg.textContent='';
   if(storageError){note('Portfolio storage is unavailable or unreadable. Existing records were not changed.');return}
   for(const [k,t] of [['overview','Overview'],['ledger','Transactions'],['backup','Backup']]){const b=btn(t,()=>{tab=k;if(k==='ledger')assetFilter='';edit=null;remove=null;draw()});b.setAttribute('aria-pressed',String(k===tab));nav.append(b)}
   if(tab==='backup'){
@@ -128,16 +145,140 @@ function mount(host,hooks={}){
    metrics([['Realized gain (average cost)',v.realized],['Unrealized gain',v.unrealized],['Dividends',v.dividends],['Fees recorded',v.fees]],detail);body.append(detail);
    body.append(btn('Add a transaction or price mark',()=>{tab='ledger';assetFilter='';edit={};draw()}));return;
   }
-  if(edit){const old=edit;body.append(el('h3',old.id?'Edit entry':'New entry'));note('All amounts and fees are in '+book.base+'. For a foreign asset, enter its price converted using your actual exchange rate for that date. No automatic FX conversion.');
-   const kind=field(body,'Entry type',select(kinds.map(k=>[k,({mark:'Valuation mark',fee:'Standalone fee',withdraw:'Withdrawal'}[k]||k[0].toUpperCase()+k.slice(1))]),old.kind||'deposit')),date=field(body,'Date',inp('date',old.date||today())),symbol=inp('text',old.symbol),qty=inp('number',old.qty),amount=inp('number',old.amount),fee=inp('number',old.fee||0);
-   const extras=el('div');body.append(extras);const adapt=()=>{extras.replaceChildren();if(asset(kind.value))field(extras,'Ticker (include exchange if needed)',symbol);if(trade(kind.value))field(extras,'Units',qty);
-   field(extras,(kind.value==='mark'||trade(kind.value)?'Price per unit':'Amount')+' ('+book.base+')',amount);if(trade(kind.value))field(extras,'Transaction fee ('+book.base+')',fee)};kind.onchange=adapt;adapt();
-   body.append(btn(old.id?'Save edited entry':'Save entry',async()=>{if(date.value>today())throw Error('Use today or an earlier date for recorded transactions.');const k=kind.value,e={id:old.id||formId(),kind:k,date:date.value,amount:Number(amount.value),...(asset(k)?{symbol:symbol.value.trim().toUpperCase()}:{}),...(trade(k)?{qty:Number(qty.value),fee:Number(fee.value)}:{})};
-    if(old.id&&!root.confirm('Save these changes to the recorded entry?'))return;await save({...book,entries:old.id?book.entries.map(x=>x.id===old.id?e:x):[...book.entries,e]},'Entry saved on this device.')}),btn('Cancel',()=>{edit=null;draw()}));return;
+  if(edit){const old=edit, formEpoch=epoch;
+   const market=root.TradeItPortfolioMarket;
+   const form=el('section');body.append(el('h3',old.id?'Edit entry':'New entry'),form);
+   const kLabel={mark:'Valuation mark',fee:'Standalone fee',withdraw:'Withdrawal'};
+   const kind=field(form,'Entry type',select(kinds.map(k=>[k,kLabel[k]||k[0].toUpperCase()+k.slice(1)]),old.kind||'buy'));
+   const date=field(form,'Date',inp('date',old.date||today())),symbol=inp('text',old.symbol),qty=inp('number',old.qty),amount=inp('number',old.amount),fee=inp('number',old.fee||0);
+   const quoteCurrency=inp('text',old.quoteCurrency||old.currency||book.base),fxRate=inp('number',old.fxRate),sellAll=inp('checkbox');
+   const extras=el('div'),lookup=el('div'),suggestions=el('div'),quoteStatus=el('p'),fxStatus=el('p'),qtyStatus=el('p');
+   const amountField=el('label'),amountLabel=el('span'),feeField=el('label'),feeLabel=el('span');
+   amountField.append(amountLabel,amount);feeField.append(feeLabel,fee);lookup.className='pf-ticker-lookup';suggestions.className='pf-ticker-results';suggestions.hidden=true;suggestions.setAttribute('aria-label','Ticker suggestions');suggestions.id='pf-ticker-results';
+   symbol.setAttribute('autocomplete','off');symbol.setAttribute('autocapitalize','characters');symbol.setAttribute('aria-controls','pf-ticker-results');symbol.setAttribute('aria-expanded','false');
+   quoteCurrency.setAttribute('maxlength','8');quoteCurrency.setAttribute('autocapitalize','characters');quoteStatus.setAttribute('role','status');fxStatus.setAttribute('role','status');qtyStatus.setAttribute('aria-live','polite');qty.min=0;
+   const fxDetails=el('details'),fxSummary=el('summary','Conversion for portfolio totals');fxDetails.append(fxSummary);field(fxDetails,'Exchange rate (1 quote currency in '+book.base+')',fxRate);fxDetails.append(fxStatus);
+   form.append(extras);
+   let request=0,fxRequest=0,lookupTimer=null,editedAmount=!!old.id,editedCurrency=!!old.id,savedFX=old.fxRate?{rate:old.fxRate,date:old.fxDate,source:old.fxSource}:null,submitting=false;
+   const alive=()=>!disposed&&epoch===formEpoch;
+   const ticker=()=>symbol.value.trim().toUpperCase();
+   const curr=()=>quoteCurrency.value.trim().toUpperCase();
+   const closeResults=()=>{suggestions.hidden=true;suggestions.replaceChildren();symbol.setAttribute('aria-expanded','false');};
+   const formatDate=t=>{const n=typeof t==='number'?t*(t<1e11?1000:1):Date.parse(t);return Number.isFinite(n)?new Date(n).toLocaleString():'time unavailable';};
+   function available(){try{return availableToSellHere();}catch{return 0;}}
+   const availableToSellHere=()=>dateOK(date.value)?root.TradeItPortfolio.availableToSell(book,ticker(),date.value,old.id):0;
+   function setQty(){
+    if(kind.value!=='sell'){qty.removeAttribute?.('max');qty.readOnly=false;return;}
+    const max=available();qty.max=String(max);sellAll.disabled=max<=0;
+    if(sellAll.checked&&max>0)qty.value=String(max);
+    if(sellAll.checked&&max<=0){sellAll.checked=false;qty.value='';}
+    qty.readOnly=Boolean(sellAll.checked);
+    qtyStatus.textContent=max>0?'Available to sell on this date: '+fmt(max,12)+' units.':'No units available to sell on this date. Check the ticker and recorded purchases.';
+   }
+   function labels(){
+    const isAsset=asset(kind.value),ccy=isAsset?(curr()||'ticker currency'):book.base;
+    amountLabel.textContent=(kind.value==='mark'||trade(kind.value)?'Price per unit':'Amount')+' ('+ccy+')';
+    feeLabel.textContent='Transaction fee ('+ccy+')';
+    fxDetails.hidden=!isAsset||!curr()||curr()===book.base;
+    if(!fxDetails.hidden)fxSummary.textContent='Conversion for portfolio totals ('+curr()+' → '+book.base+')';
+   }
+   function manualFx(){savedFX=null;fxStatus.textContent='Enter the actual rate from your broker, or use a free dated reference rate when available.';}
+   async function getFX(){
+    const c=curr(),d=date.value,token=++fxRequest;
+    if(!c||c===book.base||!dateOK(d)||!market?.fx)return null;
+    fxStatus.textContent='Looking up a free reference rate…';
+    try{const x=await market.fx(c,book.base,d);if(!alive()||token!==fxRequest)return null;
+     if(!Number.isFinite(x.rate)||x.rate<=0)throw Error('No matching rate.');
+     savedFX=x;fxRate.value=String(x.rate);fxStatus.textContent=(x.source||'Reference rate')+' · '+(x.date||d)+'. You can replace it with your actual rate.';return x;
+    }catch{if(alive()&&token===fxRequest){fxDetails.open=true;fxStatus.textContent='No free rate for this date and currency. Enter your actual conversion rate.';}return null;}
+   }
+   async function choose(row,{keepAmount=false}={}){
+    const token=++request;closeResults();
+    symbol.value=row.symbol;symbol.blur?.();setQty();
+    if(!editedCurrency){quoteCurrency.value='';fxRate.value='';savedFX=null;fxRequest++;labels();}
+    if(!editedAmount&&!keepAmount)amount.value='';
+    if(!market?.quote)return;
+    quoteStatus.textContent='Looking up the latest available price…';
+    try{const q=await market.quote(row);if(!alive()||token!==request||ticker()!==String(row.symbol).toUpperCase())return;
+     if(!editedCurrency&&q.currency)quoteCurrency.value=q.currency;
+     labels();
+     if(!editedAmount&&q.currency&&q.currency===curr()&&Number.isFinite(q.price)&&q.price>0)amount.value=String(q.price);
+     quoteStatus.textContent=q.currency
+      ?(q.source||'Market data')+' · '+(q.delay||q.kind||'latest available observation')+' · '+formatDate(q.t)+(q.unit&&q.unit!==q.currency?' · '+q.unit+' converted to '+q.currency:'')+'. Replace it with your actual execution price if different.'
+      :(q.source||'Market data')+' did not verify the quote currency. Enter the price and currency yourself.';
+     if(curr()&&curr()!==book.base&&!fxRate.value)void getFX();
+    }catch{if(alive()&&token===request)quoteStatus.textContent='Price unavailable. Enter the actual price and currency manually.';}
+   }
+   symbol.oninput=()=>{
+    clearTimeout(lookupTimer);const q=ticker(),token=++request;closeResults();setQty();
+    if(!old.id&&!editedAmount)amount.value='';
+    if(!old.id&&!editedCurrency){quoteCurrency.value=book.base;fxRate.value='';savedFX=null;fxRequest++;labels();}
+    quoteStatus.textContent='';
+    if(q.length<2||!market?.search)return;
+    lookupTimer=setTimeout(async()=>{
+      if(!alive()||token!==request)return;
+      try{const rows=await market.search(q);if(!alive()||token!==request)return;
+       const held=[...new Set(book.entries.map(e=>e.symbol).filter(s=>s&&s.includes(q)))].slice(0,6).map(s=>({symbol:s,name:'Recorded in this portfolio'}));
+       const combined=[...new Map([...rows,...held].map(row=>[row.symbol,row])).values()];
+       const matches=[...held,...combined.filter(row=>!held.some(h=>h.symbol===row.symbol))];
+       if(!matches.length){quoteStatus.textContent='No matching symbol. You can still enter the ticker, currency and price manually.';return;}
+       for(const row of matches.slice(0,8)){
+        const b=btn('',()=>choose(row));b.className='pf-ticker-result';b.append(el('strong',row.symbol),el('small',[row.name,row.venue].filter(Boolean).join(' · ')));suggestions.append(b);
+       }
+       suggestions.hidden=false;symbol.setAttribute('aria-expanded','true');
+      }catch{if(alive()&&token===request)quoteStatus.textContent='Ticker search unavailable. You can still enter it manually.';}
+    },200);
+   };
+   symbol.onkeydown=e=>{if(e.key==='Escape'){request++;closeResults();}if(e.key==='ArrowDown'&&!suggestions.hidden){e.preventDefault();suggestions.firstElementChild?.focus();}};
+   amount.oninput=()=>{editedAmount=true;};
+   quoteCurrency.oninput=()=>{editedCurrency=true;fxRequest++;fxRate.value='';manualFx();labels();};
+   quoteCurrency.onchange=()=>{quoteCurrency.value=curr();if(curr()!==book.base&&!fxRate.value)void getFX();};
+   fxRate.oninput=()=>{fxRequest++;savedFX=null;fxStatus.textContent='Using your entered rate for portfolio totals.';};
+   date.onchange=()=>{setQty();if(asset(kind.value)&&curr()!==book.base){fxRequest++;fxRate.value='';savedFX=null;void getFX();}};
+   sellAll.onchange=setQty;
+   const useCurrent=btn('Use latest available price',()=>{if(ticker()){editedAmount=false;editedCurrency=false;return choose({symbol:ticker()},{keepAmount:true});}});
+   function adapt(){closeResults();extras.replaceChildren();
+    const k=kind.value;
+    if(asset(k)){extras.append(lookup);lookup.replaceChildren();field(lookup,'Ticker (include exchange if needed)',symbol);lookup.append(suggestions,quoteStatus);field(extras,'Quote currency',quoteCurrency);}
+    if(trade(k)){field(extras,'Units',qty);if(k==='sell'){field(extras,'Sell all available units',sellAll).parentElement?.classList?.add('pf-sell-all');extras.append(qtyStatus);}}
+    extras.append(amountField);if(trade(k))extras.append(feeField);
+    if(k==='buy'||k==='sell'||k==='mark')extras.append(useCurrent);
+    if(asset(k))extras.append(fxDetails);
+    labels();setQty();
+   }
+   kind.onchange=()=>{request++;adapt();};adapt();
+   if(!old.id&&old.symbol)void choose({symbol:old.symbol});
+   const submit=btn(old.id?'Save edited entry':'Save entry',async()=>{
+    if(submitting)return;
+    if(!dateOK(date.value)||date.value>today())throw Error('Use today or an earlier date for recorded transactions.');
+    const k=kind.value,isAsset=asset(k),ccy=isAsset?curr():book.base,n=Number(qty.value),day=date.value,tick=ticker();
+    if(k==='sell'){
+      const max=available();
+      if(!Number.isFinite(n)||n<=0||n>max+Math.min(1,max)*1e-10)throw Error('You can sell at most '+fmt(max,12)+' units on this date.');
+    }
+    if(isAsset&&!/^[A-Z]{3,8}$/.test(ccy))throw Error('Enter the ticker’s quote currency (for example USD or CHF).');
+    const ticketAmount=Number(amount.value),ticketFee=Number(fee.value);
+    if(!Number.isFinite(ticketAmount)||ticketAmount<=0)throw Error('Enter a positive amount or unit price.');
+    if(trade(k)&&(!Number.isFinite(n)||n<=0||!Number.isFinite(ticketFee)||ticketFee<0))throw Error('Enter positive units and a non-negative fee.');
+    submitting=true;submit.disabled=true;
+    try{
+     let f=Number(fxRate.value);
+     if(isAsset&&ccy!==book.base){
+      if(!Number.isFinite(f)||f<=0){const x=await getFX();f=x?.rate;}
+      if(!Number.isFinite(f)||f<=0){fxDetails.open=true;throw Error('Enter a positive conversion rate to '+book.base+'. Your transaction has not been saved.');}
+     }
+     if(!alive())return;
+     if(kind.value!==k||date.value!==day||ticker()!==tick||(isAsset&&curr()!==ccy)||Number(qty.value)!==n||Number(amount.value)!==ticketAmount||Number(fee.value)!==ticketFee)throw Error('The form changed while fetching the rate. Review your entries and save again.');
+     const e={id:old.id||formId(),kind:k,date:day,amount:ticketAmount,...(isAsset?{symbol:tick,quoteCurrency:ccy,fxRate:ccy===book.base?1:f,...(ccy!==book.base&&savedFX?.date?{fxDate:savedFX.date}:{}),...(ccy!==book.base&&savedFX?.source?{fxSource:savedFX.source}:{} )}:{}),...(trade(k)?{qty:n,fee:ticketFee}:{})};
+     if(old.id&&!root.confirm('Save these changes to the recorded entry?'))return;
+     await save({...book,entries:old.id?book.entries.map(x=>x.id===old.id?e:x):[...book.entries,e]},'Entry saved on this device.');
+    }finally{submitting=false;submit.disabled=false;}
+   });
+   form.append(submit,btn('Cancel',()=>{edit=null;draw()}));return;
   }
   const symbols=[...new Set(book.entries.map(e=>e.symbol).filter(Boolean))].sort();if(!symbols.includes(assetFilter))assetFilter='';
   const filter=field(body,'Filter transactions by asset',select([['','All transactions (including cash)'],...symbols.map(s=>[s,s])],assetFilter));filter.onchange=()=>{assetFilter=filter.value;remove=null;draw()};
-  if(assetFilter){body.append(el('h3',assetFilter+' transactions'));const h=calculate(book).holdings.find(h=>h.symbol===assetFilter);if(h)note('Average cost '+money(h.average)+' · '+h.source+' '+h.markDate+' · Last unit price '+money(h.price));}
+  if(assetFilter){body.append(el('h3',assetFilter+' transactions'));const h=calculate(book).holdings.find(h=>h.symbol===assetFilter);if(h)note('Average cost '+money(h.average)+' · '+h.source+' '+h.markDate+' · Last valuation per unit in '+book.base+' · '+money(h.price));}
   body.append(btn('Add entry',()=>{edit=assetFilter?{symbol:assetFilter,kind:'buy'}:{};draw()}));
   // No new provider request: use only already-loaded chart closes for a held symbol
   // with explicitly identified matching quote currency. Do not guess FX or pence units.
@@ -154,11 +295,11 @@ function mount(host,hooks={}){
     await save({...book,entries:[...book.entries,...marks.map(([date,m])=>({id:formId(),kind:'mark',symbol,date,amount:m.value,source:'Chart close'}))]},'Chart marks saved locally.');}));
   }
   note('Entries are applied by date, then insertion order within each day. Marks update valuations only and do not move cash.');
-  for(const e of book.entries.filter(e=>!assetFilter||e.symbol===assetFilter).reverse().sort((a,b)=>b.date.localeCompare(a.date))){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+money(e.amount)+(e.fee?' · Fee '+money(e.fee):'')));
+  for(const e of book.entries.filter(e=>!assetFilter||e.symbol===assetFilter).reverse().sort((a,b)=>b.date.localeCompare(a.date))){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+fmt(e.amount,8)+' '+(e.quoteCurrency||e.currency||book.base)+(e.fee?' · Fee '+fmt(e.fee,8)+' '+(e.quoteCurrency||e.currency||book.base):'')));
    if(remove===e.id)row.append(el('p','Permanently delete this entry?'),btn('Confirm deletion',()=>save({...book,entries:book.entries.filter(x=>x.id!==e.id)},'Entry deleted.')),btn('Keep entry',()=>{remove=null;draw()}));
    else row.append(btn('Edit',()=>{edit=e;remove=null;draw()}),btn('Delete',()=>{remove=e.id;draw()}));body.append(row)}
  }
  load();draw();return {refresh(){edit=null;remove=null;load();draw()},dispose(){disposed=true;shell.remove()}};
 }
-root.TradeItPortfolio=Object.freeze({mount,calculate,decode,empty,backup,importPreview,csv});
+root.TradeItPortfolio=Object.freeze({mount,calculate,decode,empty,backup,importPreview,csv,available,availableToSell:available});
 })(typeof window==='undefined'?globalThis:window);
