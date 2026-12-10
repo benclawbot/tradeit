@@ -2611,8 +2611,9 @@
     const width = dialog.offsetWidth, height = dialog.offsetHeight;
     const x = Math.max(8,Math.min(innerWidth-width-8,rect.right-width));
     const below = rect.bottom + 5;
-    const y = below+height<innerHeight-8 ? below : rect.top-height-5>=8
-      ? rect.top-height-5 : Math.max(8,Math.min(innerHeight-height-8,rect.top+8));
+    const safeTop = 8 + Math.max(0, document.querySelector(".topbar")?.getBoundingClientRect().top || 0);
+    const y = below+height<innerHeight-8 ? below : rect.top-height-5>=safeTop
+      ? rect.top-height-5 : Math.max(safeTop,Math.min(innerHeight-height-8,rect.top+8));
     dialog.style.left=x+"px";dialog.style.top=y+"px";
     $("#wl-row-menu-close").focus({preventScroll:true});
   }

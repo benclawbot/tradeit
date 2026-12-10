@@ -22,7 +22,7 @@
 .wl-row .wl-row-options{display:grid;place-items:center;width:24px;height:28px;padding:0;font:700 17px/1 system-ui;border:none;background:transparent;color:var(--dim)}
 .wl-row .wl-row-options:focus-visible,.wl-menu-action:focus-visible,.wl-menu-flags button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .wl-row-menu,.wl-section-prompt,.wl-alert-dialog{box-sizing:border-box;background:var(--bg2);color:var(--text);border:1px solid var(--line-2);border-radius:13px;padding:0;font:14px/1.4 system-ui;box-shadow:0 16px 48px #0008}
-.wl-row-menu{position:fixed;inset:auto;margin:0;width:min(325px,calc(100vw - 16px));max-height:min(82dvh,calc(100dvh - 16px));overscroll-behavior:contain;overflow:auto}
+.wl-row-menu{position:fixed;inset:auto;margin:0;width:min(325px,calc(100vw - 16px));max-height:min(82dvh,calc(100dvh - 16px - var(--app-safe-top) - var(--app-safe-bottom)));overscroll-behavior:contain;overflow:auto}
 .wl-row-menu::backdrop{background:#06091345}
 .wl-row-menu header{display:flex;justify-content:space-between;align-items:center;padding:4px 9px 4px 15px;position:sticky;top:0;background:var(--bg2);z-index:1;border-bottom:1px solid var(--line)}
 .wl-row-menu h2{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 14px/1.4 system-ui;letter-spacing:.04em}

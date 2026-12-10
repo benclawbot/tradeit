@@ -37,7 +37,22 @@
   --warn: #c87600;
   --hover-fg: #1b2028;
 }
-:root { --hover-fg: #fff; }
+/* Apply the native insets to all layouts, including wide iPads.
+   A Home Screen-only minimum also covers status bars that report zero. */
+:root {
+  --hover-fg: #fff;
+  --native-top: env(safe-area-inset-top, 0px);
+  --app-top-min: 0px;
+  --app-safe-top: max(var(--native-top), var(--app-top-min));
+  --app-safe-right: env(safe-area-inset-right, 0px);
+  --app-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --app-safe-left: env(safe-area-inset-left, 0px);
+}
+:root[data-ios-installed="tablet"] { --app-top-min: 36px; }
+:root[data-ios-installed="phone"] { --app-top-min: 62px; }
+@media (orientation: landscape) {
+  :root[data-ios-installed="phone"] { --app-top-min: 26px; }
+}
 
 * { box-sizing: border-box; }
 
@@ -50,7 +65,12 @@ html, body {
   overflow: hidden;
 }
 
-body { display: flex; flex-direction: column; }
+body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  padding: var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
+}
 
 .hidden { display: none !important; }
 .spacer { flex: 1; }
@@ -1351,7 +1371,7 @@ body { display: flex; flex-direction: column; }
 .statusbar.no-msg { height: 0; padding: 0; border-top: none; overflow: visible; }
 body.no-status #src { bottom: calc(var(--ranges-h) / 2 - 8px); }
 body.no-status .side,
-body.no-status .toolsmenu { bottom: var(--ranges-h); }
+body.no-status .toolsmenu { bottom: calc(var(--ranges-h) + var(--app-safe-bottom)); }
 #msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #msg.warn { color: var(--warn); }
 #msg.err { color: var(--down); }
@@ -1371,7 +1391,7 @@ body.no-status .toolsmenu { bottom: var(--ranges-h); }
   /* le panneau Favoris passe en superposition (il ne réduit plus le chart) */
   .side {
     position: fixed;
-    top: 84px; bottom: calc(26px + var(--ranges-h)); right: 0;
+    top: calc(84px + var(--app-safe-top)); bottom: calc(26px + var(--ranges-h) + var(--app-safe-bottom)); right: 0;
     margin-bottom: 0;
     width: var(--side-w, 260px);
     z-index: 40;
@@ -1381,7 +1401,7 @@ body.no-status .toolsmenu { bottom: var(--ranges-h); }
   /* le menu outils (gauche) passe aussi en superposition */
   .toolsmenu {
     position: fixed;
-    top: 84px; bottom: calc(26px + var(--ranges-h)); left: 0;
+    top: calc(84px + var(--app-safe-top)); bottom: calc(26px + var(--ranges-h) + var(--app-safe-bottom)); left: 0;
     margin-bottom: 0;
     /* en superposition : reste dans la fenêtre, même après redimensionnement */
     width: min(var(--tools-w, 132px), calc(100vw - 24px));

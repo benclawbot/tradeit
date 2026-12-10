@@ -51,7 +51,10 @@
       const v=root.visualViewport;
       return {x:v?.offsetLeft||0,y:v?.offsetTop||0,width:v?.width||root.innerWidth,height:v?.height||root.innerHeight};
     };
-    function box(c,p){return measure(getViewport(),p,d.querySelector(".topbar")?.offsetHeight||0,d.getElementById("mob-nav")?.offsetHeight||0);}
+    function box(c,p){
+      const view=getViewport(), header=d.querySelector(".topbar")?.getBoundingClientRect();
+      return measure(view,p,Math.max(0,(header?.bottom||0)-view.y),d.getElementById("mob-nav")?.offsetHeight||0);
+    }
     function label(c){
       c.handle.title=c.pref?"Drag to move · Click to dock":"Drag to move · Click to float";
       c.handle.setAttribute("aria-label",c.pref?"Move "+c.label+" panel; click to dock":"Move "+c.label+" panel; click to float");
