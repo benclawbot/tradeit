@@ -1,0 +1,5 @@
+@media(max-width:760px),(max-width:950px) and (max-height:500px) and (pointer:coarse){
+:is(.side-head,.tm-head,#data-settings .install-heading){position:relative}
+body:not(.portfolio-open) :is(.side:not(.collapsed):not(.panel-movable-ready) .side-head,.toolsmenu:not(.collapsed):not(.panel-movable-ready) .tm-head,#data-settings .install-heading,#research .research-head){touch-action:pan-x pinch-zoom}
+body:not(.portfolio-open) :is(.side:not(.collapsed):not(.panel-movable-ready) .side-head,.toolsmenu:not(.collapsed):not(.panel-movable-ready) .tm-head,#data-settings .install-heading,#research .research-head)::before{content:"";position:absolute;top:2px;left:50%;width:28px;height:3px;transform:translateX(-50%);border-radius:8px;background:currentColor;opacity:.32;pointer-events:none}
+}

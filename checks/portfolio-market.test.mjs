@@ -4,3 +4,12 @@ test('same-provider pounds/pence normalization; never presents stale data as liv
 test('unsupported currency remains unknown; wrong explicit venue is ignored',async()=>{const q=await create({TradeItBrowserMarket:{info:async()=>({ok:true,tv:'NYSE:ABC',currency:'USD',price:10})},TD:{loadQuotes:async()=>({quotes:{'LSE:ABC':{p:9,source:'tradingview:LSE'}}})}}).quote('LSE:ABC');assert.equal(q.price,9);assert.equal(q.t,null);assert.equal(q.currency,null);});
 test('crypto and FX not conflated',async()=>{const api=create({TradeItBrowserMarket:{cryptoQuote:async s=>({p:30000,t:1650000000,source:'binance'})},TradeItForex:{quote:async()=>({p:.9,t:1650000000})}});assert.equal((await api.quote('BINANCE:BTCUSDT')).currency,'USDT');assert.equal((await api.quote('BTC-USD')).currency,'USD');assert.equal((await api.quote({symbol:'CHF=X',cls:'forex'})).currency,'CHF');});
 test('actual last ECB fixing, proper direction, no future lookup or stablecoin parity',async()=>{let n=0;const api=create({fetch:async url=>{n++;const p=new URL(url).searchParams;assert.equal(p.get('providers'),'ECB');assert.equal(p.get('base'),'EUR');return Response.json([{base:'EUR',quote:'CHF',rate:.98,date:'2026-04-02'},{base:'CHF',quote:'EUR',rate:1.1,date:'2026-04-04'},{base:'EUR',quote:'CHF',rate:.97,date:'2026-04-06'}])}});assert.deepEqual(await api.fx('EUR','CHF','2026-04-05'),{from:'EUR',to:'CHF',rate:.98,date:'2026-04-02',source:'ECB via Frankfurter',kind:'reference'});await api.fx('EUR','CHF','2026-04-05');assert.equal(n,1);await assert.rejects(api.fx('USDT','USD','2026-04-05'),/USDT/);await assert.rejects(api.fx('USD','CHF','2026-02-31'));assert.equal((await api.fx('CHF','CHF','2026-01-01')).rate,1);});
+
+test('stock candles for an exchange-qualified ticket require provider-confirmed ticker and exchange',async()=>{
+ const helper=globalThis.TradeItPortfolioMarket??globalThis.window?.TradeItPortfolioMarket;
+ if(!helper)throw Error('Missing market helper export');
+ const good={ok:true,symbol:'GOOGL',currency:'USD',source:'yahoo',asOf:1790000000,bars:[{c:185}],meta:{symbol:'GOOGL',exchangeName:'NMS'}};
+ const env={TD:{yahoo:async()=>good,loadQuotes:async()=>({quotes:{}}),loadCandles:async()=>{throw Error('no native data')}}};
+ const m=helper.create(env);const q=await m.quote({symbol:'NASDAQ:GOOGL',cls:'stock'});assert.equal(q.price,185);assert.equal(q.currency,'USD');
+ await assert.rejects(m.quote({symbol:'NYSE:GOOGL',cls:'stock'}),/No price/);
+});

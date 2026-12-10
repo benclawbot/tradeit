@@ -4,3 +4,4 @@
 .ti-portfolio .pf-ticker-result{display:flex;flex-direction:column;text-align:left;align-items:flex-start;margin:0;width:100%;min-height:44px}
 .pf-ticker-result small{color:var(--dim);line-height:1.2}.pf-ticker-lookup p:empty,.ti-portfolio p[aria-live]:empty{display:none}
 .ti-portfolio label.pf-sell-all{display:flex;align-items:center;gap:.6rem;min-height:44px}.ti-portfolio input[type=checkbox]{width:20px;min-height:20px;accent-color:#53c9ad}
+@media(max-width:760px){.ti-portfolio input:not([type=checkbox]),.ti-portfolio select{font-size:16px}}

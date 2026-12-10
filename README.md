@@ -25,11 +25,13 @@ A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a sym
 
 <img src="docs/screenshots/mobile-asset-ledger.jpg" width="265" alt="Filtered asset ledger with edit actions on phone">
 
+<img src="docs/screenshots/mobile-transaction-ticket.jpg" width="265" alt="Mobile Buy form prefilled with an editable USD quote">
+
 ![TradeIt desktop comparing a stock with its benchmark using normalized returns](docs/screenshots/desktop-comparison.jpg)
 
 ## Start charting
 
-Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. The chart price shows the source and provider period/date when available. The indicator chevron collapses labels to one line without turning off the plots. Each drawing tool shows what it does and how many taps it needs. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
+Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. The chart price shows the source and provider period/date when available. The indicator chevron collapses labels to one line without turning off the plots. Each drawing tool shows what it does and how many taps it needs. On phones, pull down from a sheet header to dismiss it; editing and confirmation dialogs are protected. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
 
 | Market | What the chart shows |
 | --- | --- |

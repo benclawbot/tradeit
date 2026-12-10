@@ -33,6 +33,14 @@
    // Never attach currency from a second quote/venue to the relay price.
    let unknown=null;try{const j=await td().loadQuotes(cls==='crypto'?[]:[symbol],cls==='crypto'?[symbol]:[]),q=j?.quotes?.[symbol];if(q)unknown=observation(q.p,q.currency||qcc,q.source,q.t,q.referenceOnly?'reference':'snapshot');if(unknown?.currency)return unknown;}catch{}
    try{const r=await td().loadCandles(symbol,cls,'1d'),m=r?.meta,b=r?.bars?.at(-1);if(m?.symbol===symbol&&b){const rated=observation(b.close,m.currency,m.source,m.asOf,'candle');if(rated.currency||!unknown)return rated;}}catch{}
+   if((cls==='stock'||cls==='etf')&&symbol.includes(':')&&td().yahoo)try{
+    const [venue,rawSymbol]=symbol.split(':'),candidate=rawSymbol.replace(/\.([AB])$/,'-$1');
+    const j=await td().yahoo(candidate,'1d',5000),meta=j?.meta||{},b=j?.bars?.at(-1);
+    const exchange={NMS:'NASDAQ',NGM:'NASDAQ',NCM:'NASDAQ',NYQ:'NYSE',PCX:'AMEX',ASE:'AMEX',BTS:'CBOE'}[meta.exchangeName];
+    if(j?.ok&&j.symbol===candidate&&String(meta.symbol||'').toUpperCase()===candidate&&exchange===venue&&b&&j.currency){
+      const rated=observation(b.c,j.currency,j.source,j.asOf,'candle');if(rated.currency)return rated;
+    }
+   }catch{}
    if(unknown)return unknown;throw Error('No price is available for this exact listing. Enter the executed unit price and currency manually.');
   }
   async function fx(from,to,date){if(!dateOK(date)||date>new Date().toLocaleDateString('sv-SE'))throw Error('Choose a valid transaction date that is not in the future.');
