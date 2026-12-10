@@ -28,3 +28,24 @@ test('Portfolio saves a cash entry, exports it, previews a merge, then reloads p
  await expect(p).toContainText('Nothing to import');await expect(p.getByRole('button',{name:'Confirm merge',exact:true})).toHaveCount(0);
  await page.reload();await open(page);await expect(p).toContainText('2,000 CHF');await expect(p.getByRole('img',{name:/Equity history/})).toBeVisible();
 });
+
+test('a holding opens only that asset’s editable transactions on desktop and phone',async({page,site})=>{
+ await page.addInitScript(()=>{
+  if(localStorage.getItem('portfolioAxisFixture'))return;
+  localStorage.setItem('portfolioAxisFixture','1');
+  localStorage.setItem('tradeit.personal-portfolio.v1',JSON.stringify({version:1,base:'CHF',entries:[
+   {id:'c1',kind:'deposit',date:'2025-01-01',amount:2000},
+   {id:'b1',kind:'buy',date:'2025-01-02',amount:100,qty:1,symbol:'NESN.SW'},
+   {id:'b2',kind:'buy',date:'2025-01-03',amount:80,qty:1,symbol:'SPY'},
+   {id:'m1',kind:'mark',date:'2025-01-04',amount:105,symbol:'NESN.SW'}
+  ]}));
+ });
+ await page.goto(site.url);const p=await open(page);
+ await expect(p.getByRole('img',{name:/on 2025-01-01 to .* on 2025-01-04/})).toBeVisible();
+ await p.getByRole('button',{name:/NESN\.SW/}).click();
+ await expect(p.locator('article')).toHaveCount(2);
+ await expect(p.locator('article').first()).toContainText('NESN.SW');
+ await p.locator('article').first().getByRole('button',{name:'Edit',exact:true}).click();
+ await expect(p.getByRole('heading',{name:'Edit entry'})).toBeVisible();
+ await expect(p.getByLabel('Price per unit (CHF)',{exact:true})).toHaveValue('105');
+});

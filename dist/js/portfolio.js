@@ -58,7 +58,7 @@ function csv(book){calculate(book,'9999-12-31');const out=[['ID','Date','Type','
  return out.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
 }
 function mount(host,hooks={}){
- const doc=host.ownerDocument||root.document;const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n};let disposed=false,tab='overview',edit=null,baseRaw=null,book=null,remove=null,storageError=false;
+ const doc=host.ownerDocument||root.document;const el=(tag,text)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;return n};let disposed=false,tab='overview',assetFilter='',edit=null,baseRaw=null,book=null,remove=null,storageError=false;
  const shell=el('section');shell.className='ti-portfolio';host.replaceChildren(shell);
  const nav=el('nav'),body=el('div'),msg=el('p');nav.setAttribute('aria-label','Portfolio sections');msg.setAttribute('role','status');shell.append(nav,body,msg);
  function say(t){msg.textContent=t;hooks.announce?.(t)}
@@ -78,7 +78,7 @@ function mount(host,hooks={}){
  const fmt=(v,d=2)=>v===null?'Unavailable':v.toLocaleString(undefined,{maximumFractionDigits:d}),money=v=>v===null?'Unavailable':fmt(v)+' '+book.base;
  function draw(){if(disposed)return;nav.replaceChildren();body.replaceChildren();msg.textContent='';
   if(storageError){note('Portfolio storage is unavailable or unreadable. Existing records were not changed.');return}
-  for(const [k,t] of [['overview','Overview'],['ledger','Transactions'],['backup','Backup']]){const b=btn(t,()=>{tab=k;edit=null;remove=null;draw()});b.setAttribute('aria-pressed',String(k===tab));nav.append(b)}
+  for(const [k,t] of [['overview','Overview'],['ledger','Transactions'],['backup','Backup']]){const b=btn(t,()=>{tab=k;if(k==='ledger')assetFilter='';edit=null;remove=null;draw()});b.setAttribute('aria-pressed',String(k===tab));nav.append(b)}
   if(tab==='backup'){
    note('Download a private copy before changing devices or clearing browser data. JSON restores the full ledger. CSV is for spreadsheets only. Files are processed on this device.');
    const download=(text,ext,type)=>{const url=root.URL.createObjectURL(new Blob([text],{type})),link=el('a');link.href=url;link.download='tradeit-portfolio-'+book.base+'-'+today()+'.'+ext;shell.append(link);link.click();link.remove();setTimeout(()=>root.URL.revokeObjectURL(url),60000)};
@@ -97,16 +97,36 @@ function mount(host,hooks={}){
    if(v.cash<0)note('Negative cash: check for unrecorded deposits or opening balances.');
    body.append(el('h3','Equity history'));if(!v.curve.length)note('History appears after your first dated entry.');else{
     note('Dated snapshots use the last recorded price. Gains include dividends and fees, but exclude deposits and withdrawals.');
-    const points=v.curve.filter(p=>finite(p.equity));if(points.length>1){const canvas=el('canvas');canvas.width=640;canvas.height=160;canvas.setAttribute('role','img');canvas.setAttribute('aria-label','Equity history in '+book.base+' from '+money(points[0].equity)+' to '+money(points.at(-1).equity));body.append(canvas);
-    const ctx=canvas.getContext?.('2d');if(ctx){let lo=Infinity,hi=-Infinity;for(const p of points){lo=Math.min(lo,p.equity,p.flows);hi=Math.max(hi,p.equity,p.flows)}const t0=dayN(points[0].date),dt=dayN(points.at(-1).date)-t0;
-    for(const [field,color,dash] of [['equity','#53c9ad',[]],['flows','#f6bc69',[6,4]]]){ctx.beginPath();ctx.setLineDash(dash);points.forEach((p,i)=>{const x=6+628*(dayN(p.date)-t0)/dt,y=hi===lo?80:150-140*(p[field]-lo)/(hi-lo);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke()}}note('Solid teal: equity · Dashed amber: net deposits minus withdrawals.')}
+    const points=v.curve.filter(p=>finite(p.equity));if(points.length>1){
+    const canvas=el('canvas');canvas.width=640;canvas.height=240;canvas.setAttribute('role','img');canvas.setAttribute('aria-label','Equity history in '+book.base+' from '+money(points[0].equity)+' on '+points[0].date+' to '+money(points.at(-1).equity)+' on '+points.at(-1).date);body.append(canvas);
+    const ctx=canvas.getContext?.('2d');if(ctx){let lo=Infinity,hi=-Infinity;for(const p of points){lo=Math.min(lo,p.equity,p.flows);hi=Math.max(hi,p.equity,p.flows)}
+    if(hi===lo){const headroom=Math.max(Math.abs(hi)*.03,1);hi+=headroom;lo-=headroom;}
+    const t0=dayN(points[0].date),dt=dayN(points.at(-1).date)-t0;
+    const left=112,right=624,top=14,bottom=196,xx=p=>left+(right-left)*p,yy=p=>bottom-(bottom-top)*(p-lo)/(hi-lo);
+    const num=new Intl.NumberFormat(undefined,{notation:Math.max(Math.abs(hi),Math.abs(lo))>=100000?'compact':'standard',maximumFractionDigits:hi-lo<10?2:0});
+    const dates=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric', ...(dt>=365?{year:'2-digit'}:{}),timeZone:'UTC'});
+    ctx.font='19px system-ui';ctx.fillStyle='#adbacb';ctx.strokeStyle='#2d4055';ctx.lineWidth=1;ctx.setLineDash([]);ctx.textAlign='right';ctx.textBaseline='middle';
+    for(let n=0;n<4;n++){const v=hi-(hi-lo)*n/3,y=yy(v);ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(num.format(v),left-10,y);}
+    for(const pos of [0,.5,1]){const x=xx(pos);ctx.textAlign=pos===0?'left':pos===1?'right':'center';ctx.fillText(dates.format(new Date((t0+Math.round(dt*pos))*86400000)),x,bottom+23);}
+    for(const [key,color,dash] of [['equity','#53c9ad',[]],['flows','#f6bc69',[6,4]]]){
+      ctx.beginPath();ctx.setLineDash(dash);let previousY=null;
+      for(const p of points){const x=xx((dayN(p.date)-t0)/dt),y=yy(p[key]);if(previousY===null)ctx.moveTo(x,y);else{if(key==='flows')ctx.lineTo(x,previousY);ctx.lineTo(x,y);}previousY=y;}
+      ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke();
+    }}
+    note('Amounts in '+book.base+'. Solid teal: equity. Dashed amber: net deposits minus withdrawals.');}
     const details=el('details');details.append(el('summary','Historical values: equity / net deposits / gain'));for(const p of v.curve.slice().reverse())details.append(el('p',p.date+': '+money(p.equity)+' / '+money(p.flows)+' / '+money(p.gain)+(p.stale?' · stale':'')));body.append(details);
    }
    body.append(el('h3','Holdings'));if(!v.holdings.length)note('No open positions.');
-   for(const h of v.holdings)note(h.symbol+' · '+fmt(h.qty,8)+' units · value '+money(h.value)+' · average cost '+money(h.average)+' · unrealized '+money(h.unrealized)+' · '+h.source+' '+h.markDate);
+   const openAsset=symbol=>{tab='ledger';assetFilter=symbol;edit=null;remove=null;draw();body.querySelector?.('select')?.focus()};
+   for(const h of v.holdings.slice().sort((a,b)=>a.symbol.localeCompare(b.symbol))){
+    const row=btn('',()=>openAsset(h.symbol));row.className='pf-asset';row.setAttribute('aria-label','View and edit '+h.symbol+' transactions');
+    row.append(el('strong',h.symbol),el('strong',money(h.value)),el('small',fmt(h.qty,8)+' units'),el('small','Unrealized '+money(h.unrealized)+' ›'));body.append(row);
+   }
+   const allAssets=[...new Set(book.entries.map(e=>e.symbol).filter(Boolean))].sort(),openNames=new Set(v.holdings.map(h=>h.symbol));
+   const closed=allAssets.filter(s=>!openNames.has(s));if(closed.length){const old=el('details');old.append(el('summary','Other recorded assets ('+closed.length+')'));for(const sym of closed){const row=btn(sym,()=>openAsset(sym));row.className='pf-asset';old.append(row)}body.append(old)}
    const detail=el('details');detail.append(el('summary','Gains, dividends and fees'));
    metrics([['Realized gain (average cost)',v.realized],['Unrealized gain',v.unrealized],['Dividends',v.dividends],['Fees recorded',v.fees]],detail);body.append(detail);
-   body.append(btn('Add a transaction or price mark',()=>{tab='ledger';edit={};draw()}));return;
+   body.append(btn('Add a transaction or price mark',()=>{tab='ledger';assetFilter='';edit={};draw()}));return;
   }
   if(edit){const old=edit;body.append(el('h3',old.id?'Edit entry':'New entry'));note('All amounts and fees are in '+book.base+'. For a foreign asset, enter its price converted using your actual exchange rate for that date. No automatic FX conversion.');
    const kind=field(body,'Entry type',select(kinds.map(k=>[k,({mark:'Valuation mark',fee:'Standalone fee',withdraw:'Withdrawal'}[k]||k[0].toUpperCase()+k.slice(1))]),old.kind||'deposit')),date=field(body,'Date',inp('date',old.date||today())),symbol=inp('text',old.symbol),qty=inp('number',old.qty),amount=inp('number',old.amount),fee=inp('number',old.fee||0);
@@ -115,11 +135,14 @@ function mount(host,hooks={}){
    body.append(btn(old.id?'Save edited entry':'Save entry',async()=>{if(date.value>today())throw Error('Use today or an earlier date for recorded transactions.');const k=kind.value,e={id:old.id||formId(),kind:k,date:date.value,amount:Number(amount.value),...(asset(k)?{symbol:symbol.value.trim().toUpperCase()}:{}),...(trade(k)?{qty:Number(qty.value),fee:Number(fee.value)}:{})};
     if(old.id&&!root.confirm('Save these changes to the recorded entry?'))return;await save({...book,entries:old.id?book.entries.map(x=>x.id===old.id?e:x):[...book.entries,e]},'Entry saved on this device.')}),btn('Cancel',()=>{edit=null;draw()}));return;
   }
-  body.append(btn('Add entry',()=>{edit={};draw()}));
+  const symbols=[...new Set(book.entries.map(e=>e.symbol).filter(Boolean))].sort();if(!symbols.includes(assetFilter))assetFilter='';
+  const filter=field(body,'Filter transactions by asset',select([['','All transactions (including cash)'],...symbols.map(s=>[s,s])],assetFilter));filter.onchange=()=>{assetFilter=filter.value;remove=null;draw()};
+  if(assetFilter){body.append(el('h3',assetFilter+' transactions'));const h=calculate(book).holdings.find(h=>h.symbol===assetFilter);if(h)note('Average cost '+money(h.average)+' · '+h.source+' '+h.markDate+' · Last unit price '+money(h.price));}
+  body.append(btn('Add entry',()=>{edit=assetFilter?{symbol:assetFilter,kind:'buy'}:{};draw()}));
   // No new provider request: use only already-loaded chart closes for a held symbol
   // with explicitly identified matching quote currency. Do not guess FX or pence units.
   const c=hooks.chart?.(),symbol=String(c?.symbol||'').toUpperCase(),ccy=c?.currency||c?.quoteCurrency;
-  if(ccy===book.base&&book.entries.some(e=>trade(e.kind)&&e.symbol===symbol)&&Array.isArray(c?.bars)){
+  if((!assetFilter||assetFilter===symbol)&&ccy===book.base&&book.entries.some(e=>trade(e.kind)&&e.symbol===symbol)&&Array.isArray(c?.bars)){
    const days=new Map(),exists=new Set(book.entries.filter(e=>e.kind==='mark'&&e.symbol===symbol).map(e=>e.date));
    for(const b of c.bars){if(!finite(b?.timestamp)||!finite(b.close)||b.close<=0)continue;
     const t=b.timestamp*(b.timestamp<1e11?1000:1),d=new Date(t);if(!finite(d.valueOf()))continue;
@@ -131,7 +154,7 @@ function mount(host,hooks={}){
     await save({...book,entries:[...book.entries,...marks.map(([date,m])=>({id:formId(),kind:'mark',symbol,date,amount:m.value,source:'Chart close'}))]},'Chart marks saved locally.');}));
   }
   note('Entries are applied by date, then insertion order within each day. Marks update valuations only and do not move cash.');
-  for(const e of book.entries.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date))){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+money(e.amount)+(e.fee?' · Fee '+money(e.fee):'')));
+  for(const e of book.entries.filter(e=>!assetFilter||e.symbol===assetFilter).reverse().sort((a,b)=>b.date.localeCompare(a.date))){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+money(e.amount)+(e.fee?' · Fee '+money(e.fee):'')));
    if(remove===e.id)row.append(el('p','Permanently delete this entry?'),btn('Confirm deletion',()=>save({...book,entries:book.entries.filter(x=>x.id!==e.id)},'Entry deleted.')),btn('Keep entry',()=>{remove=null;draw()}));
    else row.append(btn('Edit',()=>{edit=e;remove=null;draw()}),btn('Delete',()=>{remove=e.id;draw()}));body.append(row)}
  }

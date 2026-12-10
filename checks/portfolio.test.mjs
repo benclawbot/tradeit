@@ -13,3 +13,13 @@ test('phone entry flow records data and requires confirmation to delete; changes
 });
 test('backup round trip is lossless, appended with IDs intact, idempotent after reload',()=>{const raw=P.backup(book),a=P.importPreview(P.empty(),raw);assert.equal(a.added,8);assert.deepEqual(a.next,book);const reload=P.decode(JSON.stringify(a.next));const repeated=P.importPreview(reload,raw);assert.equal(repeated.added,0);assert.equal(repeated.duplicates,8);assert.deepEqual(repeated.next,book);assert.deepEqual(P.calculate(reload),P.calculate(book));const partial={...book,entries:entries.slice(0,2)};assert.equal(P.importPreview(partial,raw).added,6)});
 test('rejects conflicting identity, wrong currency, foreign format, malformed and oversells without writes',()=>{const backup=P.backup(book),original=JSON.stringify(book);for(const bad of [backup.replace('1000','999'),backup.replace('CHF','GBP'),backup.replace('tradeit.personal-portfolio.backup','other'),'{',backup.replace('"qty": 15','"qty": 1500'),backup.replace('"kind": "mark"','"x": "foo", "kind": "mark"')])assert.throws(()=>P.importPreview(book,bad));assert.equal(JSON.stringify(book),original);assert.match(P.csv({...book,entries:[{...entries[0],id:'=DANGER'}]}),/"'=DANGER"/)});
+test('tappable asset filters editable entries; All retains cash and closed positions remain accessible',async()=>{
+ class E{constructor(t,doc){this.tag=t;this.ownerDocument=doc;this.children=[];this.attrs={}}append(...x){this.children.push(...x)}replaceChildren(...x){this.children=x}remove(){}setAttribute(k,v){this.attrs[k]=v}all(){return [this,...this.children.flatMap(n=>n.all())]}}
+ const doc={createElement:t=>new E(t,doc)},host=new E('main',doc);
+ const full={...book,entries:[...entries,{...entries[1],kind:'buy',symbol:'OLD',id:'oldbuy',qty:1},{...entries[3],symbol:'OLD',id:'oldsell',qty:1}]};
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>JSON.stringify(full)}});
+ const ui=P.mount(host,{}),byText=(tag,t)=>host.all().find(e=>e.tag===tag&&e.textContent===t),click=async t=>await byText('button',t).onclick();
+ await host.all().find(e=>e.attrs['aria-label']==='View and edit ABC transactions').onclick();
+ assert(byText('h3','ABC transactions'));assert(!byText('strong','2023-01-01 · deposit'));await click('Edit');assert(byText('h3','Edit entry'));await click('Cancel');await click('Transactions');assert(byText('strong','2023-01-01 · deposit'));
+ await click('Overview');await click('OLD');assert(byText('h3','OLD transactions'));assert.equal(host.all().filter(e=>e.tag==='article').length,2);ui.dispose();
+});
