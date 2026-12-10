@@ -1,7 +1,7 @@
 import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
 const src=fs.readFileSync(new URL('../dist/js/browser-market.js',import.meta.url),'utf8'),calls=[];
 let ok=false;const real=process.env.LIVE_MARKET==='1';
-const ctx={window:{},URL,AbortController,setTimeout,clearTimeout,fetch:real?fetch:async (u,opt)=>{
+const ctx={window:{},TextDecoder,URL,AbortController,setTimeout,clearTimeout,fetch:real?fetch:async (u,opt)=>{
  const url=new URL(u);calls.push(url);assert.equal(opt.mode,'cors');assert.equal(opt.credentials,'omit');assert.equal(opt.redirect,'error');
  if(url.host==='scanner.tradingview.com')return Response.json({name:'AAPL',change:2,close:174});
  if(url.host!=='api.exchange.coinbase.com')return Response.json({},{status:503});assert(url.pathname.includes('BTC-USDT'));return Response.json([[172800,10,20,12,18,5],[176400,16,21,18,17,3]]);}};

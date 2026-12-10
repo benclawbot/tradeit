@@ -3,6 +3,7 @@ import {basename, relative, resolve} from "node:path";
 const dist = resolve("dist");
 const out = resolve(dist, "server");
 await mkdir(out,{recursive:true});
+await mkdir(resolve(dist,".openai"),{recursive:true});
 const assetEntries = [];
 async function collect(folder) {
   for (const d of (await readdir(folder,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))) {
@@ -22,12 +23,13 @@ for (const path of ["/index.html","/js/app.js","/js/vendor/klinecharts.min.js","
 await writeFile(resolve(out,"assets.mjs"),"export const assets=Object.assign(Object.create(null),"+JSON.stringify(Object.fromEntries(assetEntries))+");\n");
 await copyFile("server/entry.mjs",resolve(out,"index.js"));
 await copyFile("server/market.mjs",resolve(out,"market.mjs"));
+await copyFile("server/relay-guard.mjs",resolve(out,"relay-guard.mjs"));
 try {
   await readFile(".openai/hosting.json");
   await mkdir(resolve(dist,".openai"),{recursive:true});
   await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json"));
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
-  // A deployment manifest is only needed when publishing to a particular Site.
+  // An account-specific hosting manifest is only required to publish a Site.
 }
 console.log(`Embedded ${assetEntries.length} browser assets.`);

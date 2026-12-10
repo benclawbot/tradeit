@@ -1,0 +1,31 @@
+name: TradeIt regression checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the Sites worker and run unit tests
+        run: |
+          node server/build.mjs
+          npm test
+      - name: Install isolated, pinned browser test tooling
+        run: |
+          npm install --prefix e2e --no-save --no-package-lock --no-audit --no-fund playwright@1.56.1
+          e2e/node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Desktop Chromium and mobile WebKit
+        run: e2e/node_modules/.bin/playwright test --config e2e/playwright.config.cjs
+      - name: Keep traces and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tradeit-browser-failures
+          path: e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 5

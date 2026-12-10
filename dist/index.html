@@ -13,13 +13,13 @@
 <link rel="manifest" href="./app.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<script src="js/ios-safe-area.js?build=inset14"></script>
-<link rel="stylesheet" href="css/styles.css?build=inset14">
-<link rel="stylesheet" href="./css/mobile.css?build=inset14">
-<link rel="stylesheet" href="css/drawing-guide.css?build=draw11">
-<link rel="stylesheet" href="css/watchlist-editor.css?build=watch7">
-<link rel="stylesheet" href="css/watchlist-import-ui.css?build=lists8">
-<link rel="stylesheet" href="css/watchlist-actions.css?build=inset14">
+<script src="js/ios-safe-area.js?build=audit15"></script>
+<link rel="stylesheet" href="css/styles.css?build=audit15">
+<link rel="stylesheet" href="./css/mobile.css?build=audit15">
+<link rel="stylesheet" href="css/drawing-guide.css?build=audit15">
+<link rel="stylesheet" href="css/watchlist-editor.css?build=audit15">
+<link rel="stylesheet" href="css/watchlist-import-ui.css?build=audit15">
+<link rel="stylesheet" href="css/watchlist-actions.css?build=audit15">
 </head>
 <body>
 
@@ -188,12 +188,20 @@
   <form id="alpha-form" novalidate>
     <label for="alpha-key">Alpha Vantage API key</label>
     <input id="alpha-key" name="tradeit-alpha-key" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="96" placeholder="Paste your key">
+    <label class="key-retention"><input type="checkbox" id="alpha-remember"> Remember on this device</label>
     <div class="data-actions"><button id="alpha-save" class="install-chip" type="submit">Save key</button><button id="alpha-test" type="button" hidden>Test saved key</button><button id="alpha-remove" type="button" hidden>Remove key</button></div>
   </form>
   <p><a href="https://www.alphavantage.co/support/#api-key" target="_blank" rel="noopener noreferrer">Get a free API key from Alpha Vantage</a></p>
-  <p class="data-note">Stored only in this copy of TradeIt. Safari and a Home Screen installation on iPad use separate storage. Enter the key in the one you use.</p>
-  <p class="data-note">TradeIt sends your key directly to Alpha Vantage when needed, never to its own server.</p>
+  <p class="data-note">By default the key lasts only until this window closes or reloads. To keep it on this device, select Remember. Safari and the Home Screen app have separate storage.</p>
+  <p class="data-note">TradeIt sends your key directly to Alpha Vantage when needed, never to its own server. Quote requests include symbols in the active watchlist and any armed alerts.</p>
   <p id="alpha-state" role="status"></p>
+  <section class="workspace-settings" aria-labelledby="workspace-settings-title">
+    <h3 id="workspace-settings-title">Workspace backup</h3>
+    <p class="data-note">Download your watchlists, layout, preferences and drawings as JSON. The backup excludes API keys and keeps unsaved drafts separate.</p>
+    <p id="workspace-status" role="status"></p>
+    <button type="button" class="install-chip" id="workspace-export">Export workspace</button>
+    <p id="workspace-export-result" role="status"></p>
+  </section>
 </dialog>
 
 <dialog id="wl-delete-dialog" class="wl-delete-dialog" aria-labelledby="wl-delete-name">
@@ -208,25 +216,26 @@
   <h2 id="pwa-title"></h2><p id="pwa-lead"></p><ol id="pwa-steps"></ol>
   <button id="pwa-native" class="install-chip" hidden type="button"></button>
 </dialog>
-<script src="./js/install.js"></script>
-<script src="js/vendor/klinecharts.min.js"></script>
+<script src="./js/install.js?build=audit15"></script>
+<script src="js/vendor/klinecharts.min.js?build=audit15"></script>
 
-<script src="js/browser-market.js?build=lists8"></script>
-<script src="js/forex-market.js?build=feeds6"></script>
-<script src="js/stock-widget.js?build=lists8"></script>
-<script src="js/forex-search.js?build=watch7"></script>
-<script src="js/stock-directory.js?build=watch7"></script>
-<script src="js/stock-search.js?build=watch7"></script>
-<script src="js/key-vault.js?build=key9"></script>
-<script src="js/data.js?build=key9"></script>
-<script src="js/data-settings.js?build=key9"></script>
-<script src="js/pine/pine-parser.js"></script>
-<script src="js/pine/pine-engine.js"></script>
-<script src="js/pine/pine-loader.js"></script>
-<script src="js/color-picker.js"></script>
-<script src="js/drawings.js?build=draw11"></script>
-<script src="js/chart-pinch.js"></script>
-<script src="js/chart-auto-axis.js"></script>
+<script src="js/browser-market.js?build=audit15"></script>
+<script src="js/forex-market.js?build=audit15"></script>
+<script src="js/stock-widget.js?build=audit15"></script>
+<script src="js/forex-search.js?build=audit15"></script>
+<script src="js/stock-directory.js?build=audit15"></script>
+<script src="js/stock-search.js?build=audit15"></script>
+<script src="js/key-vault.js?build=audit15"></script>
+<script src="js/workspace-store.js?build=audit15"></script>
+<script src="js/data.js?build=audit15"></script>
+<script src="js/data-settings.js?build=audit15"></script>
+<script src="js/pine/pine-parser.js?build=audit15"></script>
+<script src="js/pine/pine-engine.js?build=audit15"></script>
+<script src="js/pine/pine-loader.js?build=audit15"></script>
+<script src="js/color-picker.js?build=audit15"></script>
+<script src="js/drawings.js?build=audit15"></script>
+<script src="js/chart-pinch.js?build=audit15"></script>
+<script src="js/chart-auto-axis.js?build=audit15"></script>
 <dialog id="wl-row-menu" class="wl-row-menu" aria-labelledby="wl-row-menu-caption">
   <header><h2 id="wl-row-menu-caption"></h2><button id="wl-row-menu-close" type="button" aria-label="Close symbol actions">×</button></header>
   <div id="wl-row-menu-items"></div>
@@ -240,15 +249,17 @@
     <div><button id="wl-new-section-cancel" type="button">Cancel</button><button type="submit">Create section</button></div>
   </form>
 </dialog>
-<script src="js/watchlist-alerts.js?build=inset14"></script>
-<script src="js/watchlist-model.js?build=inset14"></script>
-<script src="js/watchlist-store.js?build=lists8"></script>
-<script src="js/watchlist-import-parser.js?build=lists8"></script>
-<script src="js/watchlist-import-ui.js?build=lists8"></script>
-<script src="js/watchlist-editor.js?build=watch7"></script>
-<script src="js/floating-panels.js?build=inset14"></script>
-<script src="js/app.js?build=inset14"></script>
-<script src="js/symbol-info.js?build=inset14"></script>
-<script src="./js/mobile-nav.js?build=panel10"></script>
+<script src="js/watchlist-alerts.js?build=audit15"></script>
+<script src="js/watchlist-model.js?build=audit15"></script>
+<script src="js/watchlist-store.js?build=audit15"></script>
+<script src="js/watchlist-import-parser.js?build=audit15"></script>
+<script src="js/watchlist-import-ui.js?build=audit15"></script>
+<script src="js/watchlist-editor.js?build=audit15"></script>
+<script src="js/floating-panels.js?build=audit15"></script>
+<script src="js/chart-feed-controller.js?build=audit15"></script>
+<script src="js/watchlist-quotes.js?build=audit15"></script>
+<script src="js/app.js?build=audit15"></script>
+<script src="js/symbol-info.js?build=audit15"></script>
+<script src="./js/mobile-nav.js?build=audit15"></script>
 </body>
 </html>

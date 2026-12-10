@@ -1,0 +1,73 @@
+const {test:base,expect}=require('playwright/test');
+const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');const site=await originFixture();try{await use(site)}finally{await site.close()}}});
+async function watch(page){
+  if(await page.locator('#mob-nav').isVisible()){
+    const button=page.locator('#mob-nav [data-dest="watch"]');
+    if(await button.getAttribute('aria-pressed')!=='true')await button.click();
+  }else if(!await page.locator('#wl-import').isVisible())await page.locator('#btn-wl').click();
+  await expect(page.locator('#wl-import')).toBeVisible();
+}
+test('local TXT + CSV import: preview, ignore invalid file, choose list, preserve after restart',async({page,site})=>{
+  const uploads=[];page.on('request',r=>{if(r.method()==='POST')uploads.push(r.url())});
+  await page.goto(site.url);await watch(page);await page.locator('#wl-import').click();
+  const dialog=page.getByRole('dialog',{name:'Import watchlists'});await expect(dialog).toBeVisible();
+  await dialog.locator('input[type=file]').setInputFiles([
+    {name:'Sample equities.txt',mimeType:'text/plain',buffer:Buffer.from('NASDAQ:AAPL,NASDAQ:MSFT,NASDAQ:AAPL')},
+    {name:'Sample fund.csv',mimeType:'text/csv',buffer:Buffer.from('SPY,QQQ')},
+    {name:'Invalid.txt',mimeType:'text/plain',buffer:Buffer.from('<BAD>')},
+  ]);
+  await expect(dialog).toContainText('2 ready');await expect(dialog).toContainText('1 duplicates');await expect(dialog).toContainText('No usable tickers');
+  await dialog.locator('#wli-active').selectOption({label:'Sample fund · Sample fund.csv'});
+  await dialog.getByRole('button',{name:'Import 2 watchlists'}).click();await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#wl-switch option:checked')).toHaveText('Sample fund');
+  await expect(page.locator('#wl-list .wl-row')).toHaveCount(2);await expect(page.locator('#wl-list [data-id="QQQ"]')).toHaveCount(1);
+  await page.reload();await watch(page);
+  await expect(page.locator('#wl-switch option:checked')).toHaveText('Sample fund');
+  await page.locator('#wl-switch').selectOption({label:'Sample equities'});
+  await expect(page.locator('#wl-list [data-id="AAPL"]')).toHaveCount(1);await expect(page.locator('#wl-list [data-id="MSFT"]')).toHaveCount(1);
+  expect(uploads).toEqual([]);
+});
+test('old installed release updates, retires old cache and can cold-reload its shell during outage',async({page,context,site,browserName})=>{
+  site.previous(true);await page.goto(site.url);
+  await expect.poll(()=>page.evaluate(async()=>!!navigator.serviceWorker.controller && (await caches.keys()).includes('tradeit-shell:/:legacy-smoke'))).toBe(true);
+  site.previous(false);await page.evaluate(async()=>{await (await navigator.serviceWorker.ready).update()});
+  await expect.poll(()=>page.evaluate(async()=>{const n=await caches.keys();return !n.includes('tradeit-shell:/:legacy-smoke') && n.some(x=>x.startsWith('tradeit-shell:'))})).toBe(true);
+  const out=await page.evaluate(async()=>{const j=await (await fetch('/q/AAPL?interval=1d')).json();const stored=await Promise.all((await caches.keys()).map(async n=>(await(await caches.open(n)).keys()).map(r=>new URL(r.url).pathname)));return {close:j.bars.at(-1).c,paths:stored.flat()}});
+  expect(out.close).toBe(127.75);expect(out.paths).toContain('/index.html');expect(out.paths).toContain('/js/app.js');
+  expect(out.paths.filter(p=>/^\/(q|b|s|wl|tv)(?:\/|$)/.test(p))).toEqual([]);
+  site.outage(true);
+  // WebKit checks a real 503 outage; Chromium also loses network transport entirely.
+  if(browserName==='chromium')await context.setOffline(true);
+  await page.reload({waitUntil:'domcontentloaded'});await expect(page.locator('#symA')).not.toHaveText('—');await watch(page);
+  await page.locator('#wl-import').click();await expect(page.getByRole('dialog',{name:'Import watchlists'})).toBeVisible();
+});
+test('phone drawers and dialogs fit without horizontal overflow; chart navigation recovers',async({page,isMobile,site})=>{
+  test.skip(!isMobile,'Phone-only interaction and viewport assertions');await page.goto(site.url);
+  const nav=page.locator('#mob-nav');await expect(nav).toBeVisible();
+  const fit=async(locator)=>{const b=await locator.boundingBox(),v=page.viewportSize();expect(b).toBeTruthy();expect(b.x).toBeGreaterThanOrEqual(-1);expect(b.x+b.width).toBeLessThanOrEqual(v.width+1);expect(b.y+b.height).toBeLessThanOrEqual(v.height+2)};
+  for(const landscape of [false,true]){
+    await page.setViewportSize(landscape?{width:812,height:375}:{width:375,height:812});
+    await fit(nav);await watch(page);await page.locator('#wl-import').click();
+    const dlg=page.getByRole('dialog',{name:'Import watchlists'});await expect(dlg).toBeVisible();await fit(dlg);
+    await dlg.getByRole('button',{name:'Cancel'}).click();await nav.locator('[data-dest="chart"]').click();
+    await expect(nav.locator('[data-dest="chart"]')).toHaveAttribute('aria-pressed','true');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  }
+});
+
+test('a healthy native stock feed works without a key and workspace export stays local', async ({page,site})=>{
+  await page.goto(site.url);
+  await watch(page);
+  await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
+  await expect(page.locator('#stA')).toContainText(/yahoo/i);
+  await expect(page.locator('#paneA .stock-chart-fallback')).toHaveCount(0);
+  const next=page.locator('#mob-nav [data-dest="settings"]');
+  if(await next.isVisible())await next.click();else await page.locator('#btn-data-settings').click();
+  const dialog=page.getByRole('dialog',{name:'Data settings'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#alpha-remember')).not.toBeChecked();
+  const received=page.waitForEvent('download');
+  await dialog.getByRole('button',{name:'Export workspace'}).click();
+  const download=await received;
+  expect(download.suggestedFilename()).toMatch(/^TradeIt-backup-.*\.json$/);
+});

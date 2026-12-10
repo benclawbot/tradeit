@@ -19,7 +19,7 @@ test("multi-file append preserves explicit venue, sections, unique names and sel
  const got=store.append(old,files,1,model);
  assert.equal(old.lists.length,3);assert.equal(got.active,4);
  same(got.listNames,["Watchlist 1","Watchlist 2","Watchlist 3","Markets","Markets (2)"]);
- same(got.lists[4].map(x=>x.id),["CME_MINI:ES1!","EURCHF=X"]);
+ same(got.lists[4].map(x=>x.id),["CME_MINI:ES1!","FX_IDC:EURCHF"]);
  assert.equal(got.grouping[4].byTicker["CME_MINI:ES1!"],"sec-1");
  const round=store.restore(JSON.parse(JSON.stringify(got)),[],model);
  assert.equal(round.active,4);same(round.listNames,["Watchlist 1","Watchlist 2","Watchlist 3","Markets","Markets (2)"]);

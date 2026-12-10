@@ -137,3 +137,10 @@ body{height:100dvh}
 .panel-movable-ready[data-floating="true"] .tools-resize,.panel-movable-ready[data-floating="true"] .side-resize{display:none}
 @media (any-pointer:coarse){.panel-movable-ready .panel-grip{width:40px;min-height:36px}}
 .panel-movable-ready .tm-head .panel-grip{order:1}.panel-movable-ready #tm-collapse{order:2}
+
+.settings-sheet .key-retention{display:flex;align-items:center;gap:8px;margin:10px 0}
+.settings-sheet .key-retention input{width:19px;height:19px;min-height:0;padding:0;accent-color:var(--accent)}
+.settings-sheet .workspace-settings{border-top:1px solid #52677d;margin-top:15px;padding-top:10px}
+.settings-sheet .workspace-settings h3{margin:0;font-size:1rem}
+.settings-sheet .workspace-settings p:empty{display:none}
+.settings-sheet #workspace-status{color:#ffcb78}

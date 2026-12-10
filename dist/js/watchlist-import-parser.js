@@ -15,13 +15,14 @@ function listing(raw){
  if(i>=0&&!/^[A-Z0-9][A-Z0-9_]{1,15}$/.test(exchange))return null;
  if(!/^(?:\^?[A-Z0-9][A-Z0-9._-]{0,23}(?:=X|!)?)$/.test(code))return null;
  const fx=code.replace(/=X$/,'');let pair=fx;if(pair.length===3&&code.endsWith('=X'))pair='USD'+pair;
- if((!exchange||fxVenues.has(exchange))&&/^[A-Z]{6}$/.test(pair)&&currencies.has(pair.slice(0,3))&&currencies.has(pair.slice(3))&&pair.slice(0,3)!==pair.slice(3))return {id:pair+'=X',name:pair.slice(0,3)+' / '+pair.slice(3),cls:'forex'};
+ if((!exchange||fxVenues.has(exchange))&&/^[A-Z]{6}$/.test(pair)&&currencies.has(pair.slice(0,3))&&currencies.has(pair.slice(3))&&pair.slice(0,3)!==pair.slice(3))return {id:exchange?tv:pair+'=X',name:pair.slice(0,3)+' / '+pair.slice(3),cls:'forex'};
  // Native exchange preference is Bitstamp for USD/BTC pairs, Binance for others.
  // Keep other venues and derivatives qualified so the chart cannot silently use a different market.
  const cr=/^([A-Z0-9]{2,10})(USDT|USDC|BUSD|USD|BTC|ETH|BNB)$/.exec(code);
  const stamp=cr&&/^[A-Z]{3,10}(USD|BTC)$/.test(code);
- if(cr&&(!exchange||(exchange==='BITSTAMP'&&stamp)||(exchange==='BINANCE'&&!stamp&&['USDT','USDC','BUSD','ETH','BNB'].includes(cr[2]))))
- return {id:code,name:cr[1]+' / '+cr[2],cls:'crypto'};
+ if(cr&&(!exchange||['BITSTAMP','COINBASE','BINANCE','KRAKEN','BYBIT','OKX','GEMINI','BITFINEX','MEXC','KUCOIN'].includes(exchange)))
+ return {id:exchange?tv:code,name:cr[1]+' / '+cr[2],cls:'crypto'};
+ if(!exchange&&/^([A-Z0-9]+)-(USD|USDT|USDC|EUR|BTC)$/.test(code))return {id:code,name:code,cls:'crypto'};
  let id=exchange?tv:code;
  if(Object.hasOwn(exact,tv))id=exact[tv];
  else if(exchange&&Object.hasOwn(suffix,exchange)&&!/[=!]/.test(code))id=code+'.'+suffix[exchange];
@@ -29,6 +30,7 @@ function listing(raw){
  else if(exchange==='EURONEXT'&&Object.hasOwn(popular,code+'.PA'))id=code+'.PA';
  else if(tv==='EURONEXT:ASML')id='ASML.AS';
  const [name,venue]=sec.get(code.replace(/\.([AB])$/,'-$1'))||[];
+ if(exchange&&id===tv&&name&&({'Nasdaq':'NASDAQ','NYSE':'NYSE','CBOE':'CBOE','OTC':'OTC'})[venue]===exchange)id=code.replace(/\.([AB])$/,'-$1');
  const matchesUS=(!exchange||({'Nasdaq':'NASDAQ','NYSE':'NYSE','CBOE':'CBOE','OTC':'OTC'})[venue]===exchange);
  const cls=id.startsWith('^')?'index':(!exchange||['AMEX','NASDAQ','NYSEARCA'].includes(exchange))&&etfs.has(code)?'etf':'stock';
  return {id,name:popular[id]||(matchesUS&&name)||id,cls};}

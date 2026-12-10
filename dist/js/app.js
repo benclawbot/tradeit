@@ -1347,15 +1347,12 @@
     const c = p.chart, data = c.getDataList();
     if (!data.length) return;
     const last = data.length - 1;
-    let from = 0, reserve = 0;
-    if ((days === 1 || days === 3 || days === 7) && p.interval === "1h") {
-      from = Math.max(0, last - (36 * days - 1));   // 36 bougies par jour
-      reserve = 1;   // KLineChart garde une bougie avant la 1ʳᵉ visible
-    } else if (days !== null) {
+    let from = 0;
+    if (days !== null) {
       const cutoff = data[last].timestamp - days * 86400000;
       while (from < last && data[from].timestamp < cutoff) from++;
     }
-    const count = Math.max(1, data.length - from - reserve);
+    const count = Math.max(1, data.length - from);
     const totalW = c.getContainer().clientWidth || c.getSize().width || 800;
     let axisW = 72;
     try {
@@ -1643,8 +1640,8 @@
     state.panes[id].chart.setPriceVolumePrecision(digits, 1);
   }
   function cryptoCurrency(sym) {
-    return TD.isBitstamp(sym) ? (sym.endsWith("BTC") ? "BTC" : "USD")
-                              : "USDT";
+    const pair=(sym || "").split(":").at(-1);
+    return (pair.match(/(?:-|\/)([A-Z0-9]{2,5})$/) || pair.match(/.+?(USDT|USDC|BUSD|USD|EUR|GBP|CHF|JPY|BTC|ETH|BNB)$/) || [])[1] || "";
   }
 
   let propagatingSymbol = false;
@@ -1690,7 +1687,7 @@
 
   function stockWidget(p) {
     const sym=p.sym;
-    if (TD.isCrypto(sym,p.cls)||TD.isForex(sym,p.cls)||navigator.onLine===false) return false;
+    if (navigator.onLine===false || (!sym.includes(":") && (TD.isCrypto(sym,p.cls)||TD.isForex(sym,p.cls)))) return false;
     const cfg=window.TradeItStockWidget?.config(sym,p.interval,document.documentElement.classList.contains("theme-light"));
     if(!cfg)return false;
     if(p.fallback?.dataset.src===cfg.embed)return true;
@@ -1709,78 +1706,57 @@
     bar.append(link,btn);box.append(frame,bar);p.el.parentElement.append(box);p.fallback=box;return true;
   }
 
+  const chartFeed = window.TradeItChartFeed.create({load:(...args)=>TD.loadCandles(...args)});
   async function loadPane(id) {
     const p = state.panes[id];
     if (!p.sym) return;
-    // Garde de génération : un changement de TF/symbole PENDANT un fetch
-    // ne supprime plus le chargement (ancien bug : le 2e changement
-    // était ignoré → le chart gardait les données du TF précédent,
-    // donc les dessins du nouveau TF ne s'affichaient pas avant le
-    // prochain rafraîchissement). La réponse d'un chargement
-    // supplanté est simplement jetée.
-    const seq = (p.loadSeq = (p.loadSeq || 0) + 1);
+    const { sym, cls, interval } = p;
+    const forex = TD.isForex(sym,cls), crypto = TD.isCrypto(sym,cls);
     p.loading = true;
     setPaneStatus(id, "loading…");
-    if (!TD.isCrypto(p.sym,p.cls) && !TD.isForex(p.sym,p.cls) && !TD.alphaKey() && stockWidget(p)) {
-      setPaneStatus(id,"TradingView chart");
-      p.loading=false; return;
-    }
-    try {
-      // Une source amont lente ou un timeout nginx peut faire échouer UNE
-      // requête : on réessaie une fois avant d'afficher une erreur, sans
-      // demander à l'utilisateur de changer de symbole ou de recharger.
-      let loaded = null, lastError = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          loaded = await TD.loadCandles(p.sym, p.cls, p.interval);
-          break;
-        } catch (e) {
-          lastError = e;
-          if (attempt || seq !== p.loadSeq) break;
-          setPaneStatus(id, "retry…");
-          await new Promise(r => setTimeout(r, 700));
-          if (seq !== p.loadSeq) return;
-        }
+    const feed = await chartFeed.request(p,sym,cls,interval,{
+      retry:crypto||forex, onRetry:()=>setPaneStatus(id,"retry…")
+    });
+    if (!feed.current()) return;
+    if (feed.kind === "unavailable") {
+      p.loading=false;
+      if (((!crypto && !forex) || sym.includes(":")) && stockWidget(p)) {
+        setPaneStatus(id,"TradingView fallback · native drawings unavailable");
+        return;
       }
-      if (!loaded) throw lastError;
-      if (seq !== p.loadSeq) return;     // supplanté : un chargement plus récent est en cours
+      const message = sym.includes(":") ? "No chart history for this exact venue and interval." : forex ? "No reference rates for this market or interval."
+        : "Market data unavailable. Check your connection and try Refresh.";
+      setPaneStatus(id,message,"err");
+      msg(message,"err");
+      return;
+    }
+
+    try {
       p.fallback?.remove(); p.fallback = null;
-      const { meta, bars } = loaded;
+      const { meta, bars } = feed.value;
       p.meta = meta;
       if (meta.currency) { p.currency=meta.currency; updatePaneHead(id); }
       p.chart.applyNewData(bars);
-      // Réapplique le type d'affichage après chaque chargement de bougies :
-      // un changement de plage/TF ne doit jamais faire basculer Candles ↔ Bars.
       if (p.dtype) setChartType(id, p.dtype, true);
       p.chart.setOffsetRightDistance(futureMargin(p.chart));
-      // Le panneau a pu être masqué à l'initialisation (vue « 2 charts »
-      // restaurée au démarrage) : sans ce redraw, B reste vide sous Firefox.
-      if (!document.getElementById("pane" + id).classList.contains("hidden"))
-        scheduleGeometry();
+      if (!document.getElementById("pane" + id).classList.contains("hidden")) scheduleGeometry();
       if (p.pendingRange != null || p.pendingRangeAll) {
         const days = p.pendingRange;
         p.pendingRange = null;
         p.pendingRangeAll = false;
         applyRangeZoom(id, days);
       }
-      p.meta = meta;
       const when = meta.referenceOnly && meta.asOf ? new Date(meta.asOf * 1000).toISOString().slice(0,10) : TD.tsFr(meta.asOf);
       setPaneStatus(id, meta.source + (when ? " · "+when : ""));
       state.lastUpdate = Date.now();
       stamp();
-      await loadDrawings(id);
-      if (seq !== p.loadSeq) return;
-    } catch (e) {
-      if (seq !== p.loadSeq) return;
-      if (stockWidget(p)) { setPaneStatus(id,"TradingView chart"); p.loading = false; return; }
-      let text = TD.isForex(p.sym,p.cls) ? "No reference rates for this currency pair. Try EUR/CHF or USD/CHF." : "Market data unavailable";
-      if (/Failed to fetch|NetworkError/i.test(text)) {
-        text = "❌ Market data unavailable. Check your connection and try Refresh.";
-      }
-      setPaneStatus(id, text, "err");
-      msg(text, "err");
+      try { await loadDrawings(id); }
+      catch { if (feed.current()) msg("The chart loaded, but its saved drawings could not be loaded.","warn"); }
+    } catch {
+      if (feed.current()) setPaneStatus(id,"Could not display this chart","err");
+    } finally {
+      if (feed.current()) p.loading = false;
     }
-    p.loading = false;
   }
 
   async function loadDrawings(id) {
@@ -1820,6 +1796,41 @@
 
   // ── persistance ───────────────────────────────────────────────
   let wlTimer = null, layoutTimer = null;
+  const workspaceDrafts=new Set();
+  function showWorkspaceState() {
+    const status=$("#workspace-status");
+    if (status) status.textContent=workspaceDrafts.size
+      ? "Some edits in this window are not saved. Export a backup to keep both the saved copy and this draft."
+      : "";
+  }
+  async function saveWorkspace(file,content) {
+    try {
+      const resolved=await TD.postSave(file,content);
+      if(!resolved?.ok)throw Error("Could not save this workspace on this device.");
+      workspaceDrafts.delete(file);
+      showWorkspaceState();
+      return resolved;
+    } catch(error) {
+      workspaceDrafts.add(file);
+      showWorkspaceState();
+      msg(error.message||"Could not save this workspace on this device.","warn");
+      throw error;
+    }
+  }
+  async function exportWorkspace() {
+    const b=$("#workspace-export"), status=$("#workspace-export-result");
+    b.disabled=true;status.textContent="";
+    try {
+      const backup=await TD.exportWorkspace();
+      const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}));
+      const a=document.createElement("a");
+      a.href=url;a.download="TradeIt-backup-"+new Date().toISOString().slice(0,10)+".json";
+      document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),3000);
+      status.textContent="Workspace backup prepared. API keys are not included.";
+    } catch {status.textContent="Could not export the workspace. Your saved data was not changed.";}
+    finally {b.disabled=false;}
+  }
 
   function saveWatchlistSoon() {
     if (wlTimer) clearTimeout(wlTimer);
@@ -1828,11 +1839,10 @@
   const watchCollection=()=>({lists:state.watchlists,listNames:state.watchNames,grouping:state.watchMeta,active:state.wlActive});
   async function persistWatchCollection(data) {
     const content=JSON.stringify({symbols:data.lists[0],...data,updated:new Date().toISOString()});
-    const r=await TD.postSave("watchlist.json",content).catch(()=>null);
-    if(!r?.ok)throw Error("Could not save the watchlists on this device. Check available browser storage.");
+    await saveWorkspace("watchlist.json",content);
   }
   function saveWatchlistNow() {
-    return persistWatchCollection(watchCollection()).catch(e=>msg(e.message,"warn"));
+    return persistWatchCollection(watchCollection()).catch(()=>null);
   }
   function mountWatchCollection(data){
     state.watchlists=data.lists;state.watchNames=data.listNames;state.watchMeta=data.grouping;
@@ -1846,9 +1856,7 @@
   function savePrefsSoon() {
     if (prefsTimer) clearTimeout(prefsTimer);
     prefsTimer = setTimeout(async () => {
-      const r = await TD.postSave("prefs.json",
-        JSON.stringify(TDRAW.getPrefs(), null, 2)).catch(() => null);
-      if (!r || !r.ok) msg("⚠ cannot save preferences (save server 8805 down?)", "warn");
+      await saveWorkspace("prefs.json",JSON.stringify(TDRAW.getPrefs(),null,2)).catch(()=>null);
     }, 600);
   }
 
@@ -1860,7 +1868,7 @@
     const content = JSON.stringify({
       panes: ["A", "B"].map(id => {
         const p = state.panes[id];
-        return { sym: p.sym, interval: p.interval, scale: p.scale, dtype: p.dtype,
+        return { sym: p.sym, cls: p.cls, interval: p.interval, scale: p.scale, dtype: p.dtype,
                  indicators: Array.from(p.indicators),
                  params: Object.keys(p.indParams || {}).length ? p.indParams : undefined,
                  styles: Object.keys(p.indStyles || {}).length ? p.indStyles : undefined };
@@ -1869,7 +1877,7 @@
       view: state.view,
       sameSym: state.sameSym
     }, null, 2);
-    await TD.postSave("layout.json", content).catch(() => null);
+    await saveWorkspace("layout.json", content).catch(() => null);
   }
 
   /** Dessins → fichier valeur du symbole (UN FICHIER PAR SYMBOLE :
@@ -1882,8 +1890,7 @@
     const vf = state.valueCache[p.sym]
       || (state.valueCache[p.sym] = TD.emptyValueFile(p.sym));
     vf.tf = { "*": arr };
-    const r = await TD.saveValueFile(p.sym, vf).catch(() => null);
-    if (!r || !r.ok) msg("⚠ cannot save drawings (save server 8805 down?)", "warn");
+    await saveWorkspace("drawings/"+p.sym+".json",JSON.stringify(vf)).catch(()=>null);
   };
 
   // ── thème clair/sombre des charts (les couleurs DOM sont dans styles.css)
@@ -2147,25 +2154,33 @@
     return (d >= 0 ? "+" : "") + d.toLocaleString("fr-FR", opt);
   }
 
-  /** Cotations en lot (endpoint /wl) : dernière clôture + variation 1j. */
-  async function refreshQuotes() {
-    // Cotations des DEUX listes : la bascule 1/2 est immédiate, sans re-fetch.
-    const all = [];
-    const seen = new Set();
-    collect:for(const list of [state.watchlist,...state.watchlists.filter((_,i)=>i!==state.wlActive)])for(const w of list){
-      if(w?.id&&!seen.has(w.id)){seen.add(w.id);all.push(w);if(all.length>=60)break collect;}
-    }
-    const stocks = all.filter(w => w.cls !== "crypto").map(w => w.id);
-    const crypto = all.filter(w => w.cls === "crypto").map(w => w.id);
-    if (!stocks.length && !crypto.length) return;
-    try {
-      const j = await TD.loadQuotes(stocks, crypto);
-      if (j && j.ok && j.quotes) {
-        state.quotes = j.quotes;
-        window.TradeItWatchlistAlerts?.check(j.quotes);
-      }
+  const watchQuotes=window.TradeItWatchlistQuotes.create({load:(...args)=>TD.loadQuotes(...args)});
+  let quotesListKey=Symbol(), quoteScrollTimer;
+  function invalidateWatchQuotes() {
+    quotesListKey=Symbol();
+    watchQuotes.switchTo(quotesListKey);
+    state.quotes=Object.create(null);
+  }
+  function refreshQuotes(force=false) {
+    const ul=$("#wl-list");
+    const lineById=new Map(state.watchlist.map(w=>[w.id,w]));
+    const rows=[...ul.querySelectorAll(".wl-row")].map(row=>{
+      const w=lineById.get(row.dataset.id);
+      if (!w) return null;
+      const rect=row.getBoundingClientRect();
+      return {id:w.id,cls:w.cls,top:rect.top,bottom:rect.bottom};
+    }).filter(Boolean);
+    const bounds=ul.getBoundingClientRect();
+    const ordered=rows.length ? rows : state.watchlist.slice(0,60);
+    const windowRows=window.TradeItWatchlistQuotes.visibleWindow(ordered,bounds.top,bounds.bottom);
+    return watchQuotes.refresh(quotesListKey,windowRows,{force,apply:quotes=>{
+      Object.assign(state.quotes,quotes);
       renderWatchlist();
-    } catch (e) { /* cotations indisponibles — la liste reste affichée */ }
+    }});
+  }
+  function queueVisibleQuotes() {
+    clearTimeout(quoteScrollTimer);
+    quoteScrollTimer=setTimeout(()=>refreshQuotes(),180);
   }
 
   /** Tri de la watchlist : sans cotation → toujours en bas.
@@ -2326,6 +2341,7 @@
         wlFlagFilter=wlFlagFilter===color?"":color;
         renderWatchlist();
         $("#wl-list").scrollTop=0;
+        queueVisibleQuotes();
       };
       bar.append(b);
     }
@@ -2357,6 +2373,7 @@
         ? (state.sideSort.key === "manual" ? "●" : (state.sideSort.dir > 0 ? "↑" : "↓")) : "";
     });
     const ul = $("#wl-list");
+    const previousScroll=ul.scrollTop;
     ul.innerHTML = "";
     // Symbole du panneau focalisé + symboles visibles dans les autres panneaux.
     const focusSym = state.panes[TDRAW.getFocus()] && state.panes[TDRAW.getFocus()].sym;
@@ -2373,12 +2390,9 @@
         + (w.id === focusSym ? " active" : "")
         + (shownIds.has(w.id) && w.id !== focusSym ? " shown" : "");
       li.dataset.id = w.id; li.dataset.group = groupId;
-      li.title = (w.name || w.id) +
-        (w.cls === "crypto" ? (TD.isBitstamp(w.id) ? " · crypto (Bitstamp)" :
-                                " · crypto (Binance)") :
-         w.cls === "index" ? " · indice (Yahoo)" :
-          w.cls === "forex" ? " · devise (Yahoo)" : " · Yahoo")
-        + " · Hold and release for actions, or hold and drag to reorder";
+      li.title=(w.name || w.id)+(w.id.includes(":") ? " · "+w.id.split(":")[0] : "")+
+        (q?.source ? " · "+q.source : "")+
+        " · Hold and release for actions, or hold and drag to reorder";
       const flag=meta.flags?.[w.id];
       if (flag) li.dataset.flag=flag;
       li.tabIndex = 0;
@@ -2415,6 +2429,7 @@
       const pr = document.createElement("span");
       pr.className = "wl-price";
       pr.textContent = fmtPrice(q ? q.p : null);
+      if (q) pr.title = (q.source || "Market quote") + " · " + (q.t ? "as of " + TD.tsFr(q.t) : "provider time unavailable");
       const ds = document.createElement("span");
       ds.className = "wl-delta" + (q && q.chg != null ? (q.chg >= 0 ? " up" : " down") : "");
       ds.textContent = fmtDelta(q) || "—";
@@ -2452,11 +2467,12 @@
         label.textContent=g.name || "Ungrouped"; count.textContent=String(g.tickers.length);
         chev.textContent=folded?"▸":"▾"; chev.setAttribute("aria-hidden","true");
         btn.append(chev,label,count); li.append(btn);ul.append(li);
-        btn.onclick=()=>{const set=state.foldedGroups[state.wlActive];if(folded)set.delete(g.id);else set.add(g.id);renderWatchlist();};
+        btn.onclick=()=>{const set=state.foldedGroups[state.wlActive];if(folded)set.delete(g.id);else set.add(g.id);renderWatchlist();queueVisibleQuotes();};
         if(folded)continue;
       }
       sortWatchlist(g.tickers).forEach(w=>renderTicker(w,g.id));
     }
+    ul.scrollTop=previousScroll;
     if(!state.watchlist.length&&!sectioned){
       const li=document.createElement("li"); li.className="wl-empty";li.textContent="No tickers yet. Use Add ticker to start this list.";ul.append(li);
     }
@@ -2519,7 +2535,7 @@
   function watchTradeUrl(w) {
     const url = new URL("https://www.tradingview.com/chart/");
     const pair = w.id.replace(/[=]X$/,"");
-    const code = w.cls === "forex" ? "FX_IDC:" + pair : w.cls === "crypto"
+    const code = w.id.includes(":") ? window.TradeItStockWidget?.symbol(w.id) : w.cls === "forex" ? "FX_IDC:" + pair : w.cls === "crypto"
       ? (TD.isBitstamp(w.id) ? "BITSTAMP:" : "BINANCE:") + w.id.replace(/[-/]/g,"")
       : window.TradeItStockWidget?.symbol(w.id);
     if (code) url.searchParams.set("symbol",code);
@@ -2650,6 +2666,7 @@
     $("#side-collapse").textContent = open ? "»" : "«";
     $("#btn-wl").classList.toggle("on", open);
     try { localStorage.setItem("tradeit.side", open ? "1" : "0"); } catch (e) {}
+    if (open) queueVisibleQuotes();
     setTimeout(scheduleGeometry, 220);   // après la transition CSS de largeur
   }
 
@@ -2723,13 +2740,17 @@
     if (!Number.isInteger(idx)||idx<0||idx>=state.watchlists.length) return;
     wlFlagFilter="";
     state.wlActive=idx;state.watchlist=state.watchlists[idx];
+    invalidateWatchQuotes();
+    $("#wl-list").scrollTop=0;
     renderWatchlist(true);void saveWatchlistNow();refreshQuotes();
   }
   async function applyWatchCollection(next){
     if(wlTimer){clearTimeout(wlTimer);wlTimer=null;}
     await persistWatchCollection(next);
     wlFlagFilter="";
-    mountWatchCollection(next);renderWatchlist(true);refreshQuotes();
+    mountWatchCollection(next);
+    invalidateWatchQuotes();
+    renderWatchlist(true);refreshQuotes();
   }
   function openWatchImport(){
     window.TradeItWatchlistImportUI.open({commit:async(parsed,selected)=>{
@@ -2765,6 +2786,7 @@
   function initWatchlist() {
     initWatchFlagFilters();
     setupWatchlistDrag($("#wl-list"));
+    $("#wl-list").addEventListener("scroll",queueVisibleQuotes,{passive:true});
     closeWithBackdrop($("#wl-row-menu"));
     closeWithBackdrop($("#wl-new-section"));
     $("#wl-row-menu-close").onclick=()=>$("#wl-row-menu").close();
@@ -2819,10 +2841,10 @@
   }
 
   // ── rafraîchissement ──────────────────────────────────────────
-  function refreshAll() {
+  function refreshAll(force=false) {
     loadPane("A");
-    loadPane("B");
-    refreshQuotes();
+    if (state.view === "2") loadPane("B");
+    refreshQuotes(force);
   }
 
   function initAuto() {
@@ -2843,7 +2865,7 @@
 
   // ── clavier / fenêtre ─────────────────────────────────────────
   function initGlobal() {
-    $("#btn-refresh").addEventListener("click", refreshAll);
+    $("#btn-refresh").addEventListener("click", () => refreshAll(true));
     $("#btn-view").addEventListener("click", () =>
       setView(state.view === "1" ? "2" : "1"));
     $("#btn-sync").addEventListener("click", () => setSameSym(!state.sameSym));
@@ -2973,6 +2995,11 @@
     initWatchlist();
     initAuto();
     initGlobal();
+    $("#workspace-export").addEventListener("click",exportWorkspace);
+    window.TradeItWatchlistAlerts?.start({
+      loadQuotes:(stocks,crypto)=>TD.loadQuotes(stocks,crypto),
+      classify:id=>TD.isForex(id)?"forex":TD.isCrypto(id)?"crypto":"stock"
+    });
     window.TradeItFloatingPanels?.mount(scheduleGeometry);
 
     // watchlist + layout (lecture via le serveur statique 8005)
@@ -3018,8 +3045,9 @@
         const id = i === 0 ? "A" : "B";
         const pane = state.panes[id];
         pane.sym = p.sym;
-        pane.cls = TD.isCrypto(p.sym) ? "crypto" : TD.isIndex(p.sym) ? "index"
-          : TD.isForex(p.sym, p.cls) ? "forex" : "stock";
+        pane.cls = ["crypto","forex","index","etf","stock"].includes(p.cls) ? p.cls
+          : state.watchlist.find(w=>w.id===p.sym)?.cls || (TD.isCrypto(p.sym) ? "crypto" : TD.isIndex(p.sym) ? "index"
+          : TD.isForex(p.sym) ? "forex" : "stock");
         pane.name = (state.watchlist.find(w => w.id === p.sym) || {}).name || p.sym;
         pane.currency = pane.cls === "crypto" ? cryptoCurrency(p.sym) : "";
         applyPricePrecision(id, p.sym);

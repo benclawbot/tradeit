@@ -23,8 +23,8 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 
 | Market | What the chart shows |
 | --- | --- |
-| Stocks & ETFs | Native charts when price history is available. For supported daily, weekly and monthly symbols, you can add your own Alpha Vantage key in **Settings** as a fallback. If native data is unavailable, a supported symbol can open in an embedded TradingView chart; TradeIt’s native drawings and indicators do not apply to that view. |
-| Crypto | Price candles for supported exchange pairs. Available instruments and history depend on the exchange feed. |
+| Stocks & ETFs | Native charts are tried first, whether or not you have an API key. For supported daily, weekly and monthly symbols, you can add your own Alpha Vantage key in **Settings** as a fallback. If native data is unavailable, a supported symbol can open in an embedded TradingView chart; TradeIt’s native drawings and indicators do not apply to that view. |
+| Crypto | Price candles for supported exchange pairs. The app preserves explicit venues and never substitutes a different quote currency. Available history depends on the exchange feed. |
 | FX | ECB reference rates via [Frankfurter](https://frankfurter.dev/), not live bid/ask prices. Daily points show published fixings; weekly and monthly points show the last available fixing in each period. There are no invented intraday ranges or volumes. |
 
 ## Bring your watchlists
@@ -32,7 +32,7 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 1. Open **Watchlist → Import lists**. Select one or more [TradingView TXT exports](https://www.tradingview.com/support/solutions/43000487233-how-to-import-or-export-a-watchlist/) or ticker-only CSV files.
 2. Review the ticker, duplicate and skipped counts. Pick which list should open, then confirm. Each valid file becomes a separate list; existing lists are not replaced.
 3. Hold a ticker row and drag it to reorder it. Hold and release on the same row (or right-click it on a computer) to insert a section above, add a ticker below, move the row, flag it, open its chart or details, or remove it.
-4. Choose a flag in that row menu, then tap its color above the list to show only matching tickers. Tap **All** to clear the filter. You can set a one-shot price alert from the same menu; it only checks quotes TradeIt receives while the app is open. The TradingView link opens an external chart; TradeIt cannot place orders.
+4. Choose a flag in that row menu, then tap its color above the list to show only matching tickers. Tap **All** to clear the filter. You can set a one-shot price alert from the same menu. It checks independently while TradeIt is open and visible, even for symbols outside the selected list. Stale or undated quotes cannot trigger. Stocks may use recent closing prices and FX may use dated reference rates; there are no push or background alerts. The TradingView link opens an external chart; TradeIt cannot place orders.
 
 Use **Edit watchlist** for managing whole sections. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
 
@@ -42,7 +42,11 @@ Use **Edit watchlist** for managing whole sections. Deleting a section moves its
 - **Android:** open it in Chrome and tap **Install** in the app, or use the browser menu’s **Install app / Add to Home screen**.
 - The app shell can reopen offline after it has been cached. Fetching prices and loading embedded charts require a connection.
 
-Watchlist imports are read on your device. Watchlists, chart preferences, drawings and an optional Alpha Vantage key stay in that browser; they do not sync across devices. Clearing site data can remove them. If you use a key, it is sent directly to Alpha Vantage when needed, not to TradeIt’s server. On iPad, Safari and the Home Screen app save keys separately. **Test saved key** verifies the connection without revealing the key.
+Watchlist imports are read on your device. The complete lists, chart preferences and drawings do not sync across devices. The app requests quotes for the active watchlist and for symbols you have armed as alerts; these symbols are sent to the relay or the named data provider. Inactive lists without armed alerts are not fetched in the background.
+
+Use **Data settings → Workspace backup → Export workspace** to download the saved workspace as JSON. If another tab changed the same file, TradeIt warns instead of overwriting it, and the export includes your unsaved draft separately. Backups do not include API keys.
+
+An Alpha Vantage key is session-only by default. Choose **Remember on this device** to keep it in that browser. A key is sent directly to Alpha Vantage when needed, not to TradeIt’s server. Safari and the iPad Home Screen app use separate storage. **Test saved key** verifies the connection without revealing the key.
 
 ## Build and test
 
@@ -63,3 +67,10 @@ The build embeds the browser assets into the Worker; the entry point is `dist/se
 | `checks/` | Automated tests for chart interactions, feeds, imports, watchlists and PWA behavior |
 
 No API keys, personal accounts, invitation data or private watchlists are bundled. The searchable stock directory is a discovery aid, not a guarantee of price coverage.
+
+
+## Testing and hosting
+
+GitHub Actions runs the unit suite and browser smoke tests in desktop Chromium and mobile WebKit with synthetic market data. To run the browser suite locally, see [the browser test instructions](e2e/README.md).
+
+The public relay bounds request budgets and coalesces identical requests. Set a D1 binding named `MARKET_BUDGET` and apply the SQL in `drizzle/` for a shared deployment-wide budget. The database holds only a single anonymous counter; it does not store tickers, IP addresses, or account data. Without the binding, standalone deployments retain the in-memory limits.

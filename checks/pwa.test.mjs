@@ -38,12 +38,14 @@ test("key stays on device and is used exclusively as direct fallback",async()=>{
       : Response.json({"Time Series (Daily)":{"2026-11-30":{"1. open":"1","2. high":"2","3. low":"1","4. close":"2","5. volume":"30"}}});}
   });
   context.window.localStorage=context.localStorage;
+  context.window.navigator={locks:{request:async(_name,options,work)=>(work??options)()}};
   vm.runInContext(await fs.readFile("dist/js/key-vault.js","utf8"),context);
+  vm.runInContext(await fs.readFile("dist/js/workspace-store.js","utf8"),context);
   vm.runInContext(await fs.readFile("dist/js/data.js","utf8"),context);
   const td=context.window.TD;
   await td.postSave("watchlist.json",'{"symbols":[]}'); assert.deepEqual(JSON.stringify(await td.getSave("watchlist.json")),'{"symbols":[]}');
   await assert.rejects(td.postSave("../key", "{}"),/Invalid/);
-  await td.setAlphaKey("TESTKEY123");
+  await td.setAlphaKey("TESTKEY123",{remember:false});
   assert.equal((await td.loadCandles("IBM","stock","1d")).meta.source,"primary");
   assert.equal(calls.length,1);
   assert.doesNotMatch(calls[0][0],/TESTKEY123/);

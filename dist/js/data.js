@@ -20,7 +20,9 @@ window.TD = (() => {
   }
 
   function isCrypto(sym, cls) {
-    return cls === "crypto" || /^[A-Z0-9]{2,15}(USDT|USDC|USD|BUSD|BTC|ETH|BNB)$/.test(sym || "");
+    if(cls)return cls==="crypto";
+    if(/^(BINANCE|BITSTAMP|COINBASE|KRAKEN|BYBIT|OKX|GEMINI|BITFINEX|MEXC|KUCOIN):/.test(sym))return true;
+    return /^[A-Z0-9]{2,15}(USDT|USDC|USD|BUSD|BTC|ETH|BNB)$/.test(sym || "");
   }
 
   /** Indice Yahoo : symbole préfixé « ^ » (^GSPC, ^FCHI, ^GDAXI…). */
@@ -48,12 +50,8 @@ window.TD = (() => {
       !["EURUSD", "GBPUSD", "SGDUSD", "USDUSD"].includes(sym);
   }
 
-  /** « BTC-USD » (Yahoo) → « BTCUSDT » (Binance) — les paires crypto de
-      Yahoo sont peu liquides en intraday, Binance est la source crypto. */
-  function mapCrypto(sym) {
-    const m = /^[A-Z0-9]+-USD$/.test(sym || "") ? sym.replace("-USD", "") + "USDT" : sym;
-    return m;
-  }
+  // Strip only an unqualified pair separator; keep the instrument's quote currency and explicit venue.
+  function mapCrypto(sym) { return String(sym||"").replace(/^([A-Z0-9]+)-(USD|USDT|USDC|EUR|BTC)$/,"$1$2"); }
 
   /** Recherche de symboles (Yahoo v1/finance/search, relayée /s). */
   function search(q) {
@@ -129,8 +127,12 @@ window.TD = (() => {
     };
   }
   async function loadCandles(sym, cls, interval) {
-    if (isForex(sym,cls) && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
+    if (isForex(sym,cls) && !sym.includes(":") && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
     const crypto = isCrypto(sym,cls);
+    if(sym.includes(":")){
+      if(crypto&&window.TradeItBrowserMarket)return marketBars(await window.TradeItBrowserMarket.crypto(sym,interval,1000));
+      throw new Error("Chart history is unavailable for this exact venue. Its quote may still be available.");
+    }
     if(!crypto)await alphaKeyReady();
     const s = crypto ? mapCrypto(sym) : sym;
     try {
@@ -146,48 +148,40 @@ window.TD = (() => {
   /** Cotations en lot pour la watchlist — /wl?s=<actions,ETF>&x=<crypto>.
       Renvoie {ok, quotes: {SYM: {p, chg, t} | null}} (null = indisponible) :
       p = dernière clôture, chg = variation vs clôture précédente (1j). */
-  function loadQuotes(stocks, crypto) {
-    stocks = stocks || [];
-    crypto = crypto || [];
-    if (!stocks.length && !crypto.length) {
-      return Promise.resolve({ ok: true, quotes: {} });
+  async function loadQuotes(stocks=[],crypto=[]) {
+    const quotes=Object.create(null), jobs=[], seen=new Set(), api=window.TradeItBrowserMarket;
+    for(const [items,isCoin] of [[stocks||[],false],[crypto||[],true]])for(const id of items){
+      if(typeof id!=="string"||seen.has(id))continue;seen.add(id);quotes[id]=null;
+      if(!/^(?:[A-Z0-9][A-Z0-9_]{1,15}:)?\^?[A-Z0-9][A-Z0-9._=!-]{0,24}$/.test(id))continue;
+      jobs.push({id,key:isCoin?mapCrypto(id):id,isCoin});
     }
-    let url = dataRoot() + "/wl?s=" + encodeURIComponent(stocks.join(","));
-    if (crypto.length) url += "&x=" + encodeURIComponent(crypto.join(","));
-    return fetchJson(url, 30000).catch(()=>({ok:true,quotes:{}})).then(async result=>{
-      const api = window.TradeItBrowserMarket;
-      for (const [symbols,kind] of [[crypto,"crypto"],[stocks,"stock"]]) {
-        await Promise.all(symbols.slice(0,12).filter(s=>!result.quotes[s]).map(async sym=>{
-          try{
-            if (isForex(sym) && window.TradeItForex) {
-              result.quotes[sym]=await window.TradeItForex.quote(sym);
-            } else if (kind==="stock" && api) {
-              const q=await api.info(sym);
-              if(q?.ok && Number.isFinite(q.price)) result.quotes[sym]={p:q.price,chg:q.change,t:0};
-            }else if(api && kind==="crypto"){
-              const {bars}=await api.crypto(sym,"1d",2), a=bars.at(-1), b=bars.at(-2);
-              if(a) result.quotes[sym]={p:a.c,chg:b?.c ? a.c/b.c-1 : null,t:a.t};
-            }
-          }catch{}
-        }));
-      }
-      return result;
-    });
+    const sec=v=>Number.isFinite(+v)&&+v>0&&+v<1e11?Math.floor(+v):null;
+    const keep=(id,q,source)=>{if(Number.isFinite(q?.p)&&q.p>0)quotes[id]={p:q.p,chg:Number.isFinite(q.chg)?q.chg:null,t:sec(q.t),source:q.source||source,...(source==="ECB via Frankfurter · reference rate"?{referenceOnly:true}:{}),...(!sec(q.t)?{timeNote:"Provider did not report a quote timestamp"}:{})};};
+    const relayJobs=jobs.filter(j=>j.key.includes(':')||!isForex(j.key));
+    for(let off=0;off<relayJobs.length;off+=15){
+      const page=relayJobs.slice(off,off+15),params=["s","x"].map((v,i)=>v+"="+encodeURIComponent(page.filter(j=>+j.isCoin===i).map(j=>j.key).join(","))).join("&");
+      try{const result=await fetchJson(dataRoot()+"/wl?"+params,12000);for(const j of page)keep(j.id,result.quotes?.[j.key],"market relay");}catch{}
+    }
+    const missing=jobs.filter(j=>!quotes[j.id]);let head=0;
+    await Promise.all(Array.from({length:Math.min(5,missing.length)},async()=>{while(head<missing.length){
+      const {id,key,isCoin}=missing[head++];
+      try{
+        if(!key.includes(":")&&isForex(key)&&window.TradeItForex){keep(id,await window.TradeItForex.quote(key),"ECB via Frankfurter · reference rate");continue;}
+        if(isCoin&&api){try{
+          if(api.cryptoQuote){keep(id,await api.cryptoQuote(key),"exchange");if(quotes[id])continue;}
+        }catch{}
+        try{const {bars,source}=await api.crypto(key,"1d",2), a=bars.at(-1),b=bars.at(-2);if(a){keep(id,{p:a.c,t:a.t,chg:b?.c?a.c/b.c-1:null},source);continue;}}catch{}}
+        if(api){const q=await api.info(key);if(q?.ok)keep(id,{p:q.price,chg:q.change,t:q.t},q.tv?q.source+":"+q.tv.split(":")[0]:q.source);}
+      }catch{}
+    }}));return {ok:true,quotes};
   }
 
   // No accounts or private data on the public host.
-  function fileKey(file) {
-    if (!/^(watchlist|prefs|layout)\.json$|^drawings\/[a-z0-9^=!:._-]{1,100}\.json$/i.test(file))
-      throw new TypeError("Invalid workspace file");
-    return DATA_PREFIX + file;
-  }
-  async function postSave(file, content) {
-    localStorage.setItem(fileKey(file), content);
-    return {ok:true};
-  }
-  async function getSave(file) {
-    return JSON.parse(localStorage.getItem(fileKey(file)) || "null");
-  }
+  const workspace=window.TradeItWorkspaceStore?.open();
+  function store(){if(!workspace)throw new Error("Workspace storage unavailable");return workspace;}
+  async function postSave(file,content){return store().write(file,content);}
+  async function getSave(file){return store().read(file);}
+  function exportWorkspace(){return store().backup();}
 
   // ── fichier « valeur » : UN FICHIER PAR SYMBOLE ───────────────
   // data/drawings/<SYM>.json →
@@ -246,7 +240,7 @@ window.TD = (() => {
     dataRoot, fetchJson,
     isCrypto, isIndex, isForex, isBitstamp, mapCrypto, mapForex,
     search, yahoo, binance,
-    loadCandles, loadQuotes, alphaKey, alphaKeyReady, setAlphaKey, testAlphaKey, postSave, getSave, tsFr,
+    loadCandles, loadQuotes, alphaKey, alphaKeyReady, alphaKeyMode:alphaVault.mode, setAlphaKey, testAlphaKey, postSave, getSave, exportWorkspace, tsFr,
     emptyValueFile, loadValueFile, saveValueFile, migrateValueFile
   };
 })();

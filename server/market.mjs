@@ -2,6 +2,8 @@
 const yahoo=['query1.finance.yahoo.com','query2.finance.yahoo.com'],binance=['data-api.binance.vision','api.binance.com'];
 const hosts=new Set([...yahoo,...binance,'www.bitstamp.net','scanner.tradingview.com']);
 const symRE=/^\^?[A-Z0-9][A-Z0-9.=-]{0,19}$/,coinRE=/^[A-Z0-9]{5,15}$/;
+const qualified=/^[A-Z0-9][A-Z0-9_]{1,15}:[A-Z0-9][A-Z0-9._-]{0,23}!?$/;
+const epoch=x=>Number.isFinite(+x)&&+x>0&&+x<1e11?Math.floor(+x):null;
 const ranges=['1d','5d','1mo','3mo','6mo','1y','2y','5y','10y','20y','50y','max'];
 const stocks={'1m':['1m','5d'],'2m':['2m','1mo'],'5m':['5m','1mo'],'15m':['15m','1mo'],'30m':['30m','1mo'],'1h':['1h','1y'],'4h':['1h','1y'],'1d':['1d','10y'],'1wk':['1wk','50y'],'1mo':['1mo','50y']};
 const steps={'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'6h':21600,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'1M':0};
@@ -38,7 +40,7 @@ export function createMarket(fetcher=(...a)=>fetch(...a)){
  async function any(servers,fn){for(const host of servers){try{return await fn(host);}catch{}}unavailable();}
  async function chart(sym,iv,range,ctx){return memo('y:'+sym+'/'+iv+'/'+range,iv==='1m'?20:60,()=>any(yahoo,async h=>{
  const p={interval:stocks[iv][0],range};if(['20y','50y'].includes(range)){delete p.range;p.period2=Math.floor(Date.now()/1000);p.period1=Math.max(0,p.period2-Math.ceil(parseInt(range)*365.25*86400));}
- const j=await get(h,'/v8/finance/chart/'+encodeURIComponent(sym),p,ctx),r=j.chart?.result?.[0],q=r?.indicators?.quote?.[0];if(!q)unavailable();
+ const j=await get(h,'/v8/finance/chart/'+encodeURIComponent(sym),p,ctx),r=j.chart?.result?.[0],q=r?.indicators?.quote?.[0];if(!q||(r.meta?.symbol&&r.meta.symbol.toUpperCase()!==sym))unavailable();
  let b=bars((r.timestamp||[]).map((t,i)=>[t,q.open?.[i],q.high?.[i],q.low?.[i],q.close?.[i],q.volume?.[i]]));if(!b.length)unavailable();if(iv==='4h')b=aggregate(b,14400);
  return {ok:true,symbol:sym,currency:r.meta.currency||'',interval:iv,range,source:'yahoo',asOf:b.at(-1).t,bars:b,meta:r.meta};
  }));}
@@ -53,11 +55,16 @@ export function createMarket(fetcher=(...a)=>fetch(...a)){
  if(bit(sym)){try{await fromStamp();}catch{await fromBin();}}else{try{await fromBin();}catch{await fromStamp();}}
  b=b.slice(-limit);currency=(sym.match(/(USDT|USDC|BUSD|USD|EUR|GBP|CHF|BTC|ETH|BNB|JPY)$/)||[])[1]||'';
  return {ok:true,symbol:sym,interval:iv,currency,source,range:b.length+' bars',asOf:b.at(-1).t,bars:b};});}
+ async function spotQuote(id,ctx){return memo('spot:'+id,15,async()=>{
+ const parts=id.split(':'),s=parts.at(-1),venue=parts.length===2?parts[0]:bit(s)?'BITSTAMP':'BINANCE';let p,t,chg=null;
+ if(venue==='BITSTAMP'){const j=await get('www.bitstamp.net','/api/v2/ticker/'+s.toLowerCase()+'/',{},ctx);p=norm(j.last);t=epoch(j.timestamp);chg=norm(j.percent_change_24)===null?null:+j.percent_change_24/100;}
+ else if(venue==='BINANCE'){const j=await get(binance[0],'/api/v3/ticker/24hr',{symbol:s},ctx);if(j.symbol!==s)unavailable();p=norm(j.lastPrice);t=epoch(j.closeTime/1000);chg=norm(j.priceChangePercent)===null?null:+j.priceChangePercent/100;}
+ else unavailable();if(!(p>0))unavailable();return {p,t,chg,source:venue.toLowerCase()};});}
  async function search(q,ctx){return memo('s:'+q,180,async()=>{let online=true,live=[];try{live=await any(yahoo,async h=>{const j=await get(h,'/v1/finance/search',{q,quotesCount:12,newsCount:0},ctx);if(!Array.isArray(j.quotes))unavailable();
  return j.quotes.filter(a=>symRE.test(a.symbol)).map(a=>({s:a.symbol,n:String(a.shortname||a.longname||a.symbol).slice(0,100),t:a.typeDisp||a.quoteType||'',e:a.exchDisp||a.exchange||''}));});}catch{online=false;}
  const local=known.filter(a=>(a.s+' '+a.n).toLowerCase().includes(q.toLowerCase())),hits=[...local.filter(a=>a.e==='Bitstamp').slice(0,4),...live,...local],seen=new Set();
  if(!online&&!hits.length)unavailable();return {ok:true,q,source:online?'yahoo':'catalogue',results:hits.filter(a=>!seen.has(a.s)&&seen.add(a.s)).slice(0,12)};});}
- function tvsym(s,meta){if(tvIndex[s])return tvIndex[s];if(bit(s))return 'BITSTAMP:'+s;if(/USDT$/.test(s))return 'BINANCE:'+s;if(s.endsWith('=X')){const id=s.slice(0,-2);return 'FX_IDC:'+(id.length===3?'USD':'')+id;}
+ function tvsym(s,meta){if(qualified.test(s))return s;if(tvIndex[s])return tvIndex[s];if(bit(s))return 'BITSTAMP:'+s;if(/USDT$/.test(s))return 'BINANCE:'+s;if(s.endsWith('=X')){const id=s.slice(0,-2);return 'FX_IDC:'+(id.length===3?'USD':'')+id;}
  for(const [k,v] of Object.entries(suffix))if(s.endsWith(k))return v+':'+s.slice(0,-k.length);
  const ex={NMS:'NASDAQ',NGM:'NASDAQ',NCM:'NASDAQ',NYQ:'NYSE',PCX:'AMEX',ASE:'AMEX',BTS:'CBOE'}[meta?.exchangeName];
  return ex?ex+':'+s:null;}
@@ -66,17 +73,18 @@ export function createMarket(fetcher=(...a)=>fetch(...a)){
  if(!tvsym(s))try{j=await chart(s,'1d','1mo',ctx);}catch{}
  const id=tvsym(s,j?.meta);if(id)try{const a=await get('scanner.tradingview.com','/symbol',{symbol:id,fields:tvFields},ctx);if(!a.name&&!a.description)unavailable();
  const n=k=>norm(a[k]),pct=k=>n(k)===null?null:n(k)/100;return {ok:true,tv:id,url:'https://www.tradingview.com/symbols/'+encodeURIComponent(id.replace(':','-'))+'/',source:'tradingview',ticker:a.name||s,name:a.description||s,exchange:a.exchange||id.split(':')[0],type:a.type||'',currency:a.currency||'',price:n('close'),change:pct('change'),volume:n('volume'),avgVolume:n('average_volume_30d_calc'),relVolume:n('relative_volume_10d_calc'),marketCap:n('market_cap_basic'),fdMarketCap:n('fully_diluted_market_cap'),volMarketCap:n('volume_market_cap'),pe:n('price_earnings_ttm'),eps:n('earnings_per_share_diluted_ttm'),yield:pct('dividends_yield_current'),sector:a.sector||'',industry:a.industry||'',country:a.country||'',updateMode:a.update_mode||'',high52:n('high_52_week'),low52:n('low_52_week'),perf:{w:pct('Perf.W'),m:pct('Perf.1M'),'3m':pct('Perf.3M'),ytd:pct('Perf.YTD'),y:pct('Perf.Y')},facts:[]};}catch{}
- if(!j)j=bit(s)||/USDT$/.test(s)?await crypto(s,'1d',31,ctx):await chart(s,'1d','1mo',ctx);const m=j.meta||{},q=quote(j.bars);return {ok:true,ticker:s,name:m.longName||m.shortName||s,exchange:m.fullExchangeName||m.exchangeName||'',source:j.source,currency:j.currency,type:m.instrumentType||'',price:q.p,change:q.chg,volume:j.bars.at(-1).v,high52:norm(m.fiftyTwoWeekHigh),low52:norm(m.fiftyTwoWeekLow),facts:[],perf:{}};});}
+ if(qualified.test(s))unavailable();if(!j)j=bit(s)||/USDT$/.test(s)?await crypto(s,'1d',31,ctx):await chart(s,'1d','1mo',ctx);const m=j.meta||{},q=quote(j.bars);return {ok:true,ticker:s,name:m.longName||m.shortName||s,exchange:m.fullExchangeName||m.exchangeName||'',source:j.source,currency:j.currency,type:m.instrumentType||'',price:q.p,change:q.chg,volume:j.bars.at(-1).v,high52:norm(m.fiftyTwoWeekHigh),low52:norm(m.fiftyTwoWeekLow),facts:[],perf:{}};});}
  return async function handleMarket(request,env,execution){
  const u=new URL(request.url),path=u.pathname;if(!['/s','/wl','/tv'].includes(path)&&!/^\/(b|q)\//.test(path))return null;
  const head=request.method==='HEAD';if(request.method!=='GET'&&!head)return reply({ok:false,error:'Méthode non autorisée.'},405);
  const getP=k=>u.searchParams.get(k),ctx={count:0,end:Date.now()+19000};
  try{let result;if(path==='/s'){const q=(getP('q')||'').trim();if(!/^[\p{L}\p{N}. ^&=-]{1,40}$/u.test(q))bad();result=await search(q,ctx);}
- else if(path==='/tv'){const s=(getP('s')||'').trim().toUpperCase();if(!symRE.test(s))bad();result=await detail(s,ctx);}
- else if(path==='/wl'){const parse=(k,re)=>{const v=getP(k);if(!v)return [];const a=[...new Set(v.toUpperCase().split(',').map(x=>x.trim()))];if(a.some(s=>!re.test(s)))bad();return a;},a=parse('s',symRE),b=parse('x',coinRE),jobs=[...a.map(s=>[s,0]),...b.map(s=>[s,1])];if(!jobs.length||jobs.length>60)bad();const quotes=Object.create(null);let next=0;
+ else if(path==='/tv'){const s=(getP('s')||'').trim().toUpperCase();if(!symRE.test(s)&&!qualified.test(s))bad();result=await detail(s,ctx);}
+ else if(path==='/wl'){const parse=(k,re)=>{const v=getP(k);if(!v)return [];const a=[...new Set(v.toUpperCase().split(',').map(x=>x.trim()))];if(a.some(s=>!s||s.length>48))bad();return a;},a=parse('s',symRE),b=parse('x',coinRE),jobs=[...a.map(s=>[s,0]),...b.map(s=>[s,1])];if(!jobs.length||jobs.length>60)bad();const quotes=Object.create(null);let next=0;
  // Batch stock symbols without consuming one Worker subrequest per watchlist member.
- if(a.length>5)for(let i=0;i<a.length;i+=15){const batch=a.slice(i,i+15);try{const j=await get(yahoo[0],'/v7/finance/spark',{symbols:batch.join(','),range:'5d',interval:'1d'},ctx);for(const v of j.spark?.result||[]){if(!batch.includes(v.symbol))continue;const t=v.response?.[0],c=t?.indicators?.quote?.[0]?.close||[],bars=c.map((p,i)=>({c:norm(p),t:t.timestamp?.[i]})).filter(v=>v.c>0&&v.t>0);if(bars.length)quotes[v.symbol]=quote(bars);}}catch{}}
- await Promise.all(Array.from({length:Math.min(4,jobs.length)},async()=>{while(next<jobs.length){const [s,c]=jobs[next++];if(quotes[s])continue;try{quotes[s]=quote((c?await crypto(s,'1d',2,ctx):await chart(s,'1d','5d',ctx)).bars);}catch{quotes[s]=null;}}}));result={ok:true,quotes};}
+ const plain=a.filter(s=>symRE.test(s));if(plain.length>5)for(let i=0;i<plain.length;i+=15){const batch=plain.slice(i,i+15);try{const j=await get(yahoo[0],'/v7/finance/spark',{symbols:batch.join(','),range:'5d',interval:'1d'},ctx);for(const v of j.spark?.result||[]){if(!batch.includes(v.symbol))continue;const t=v.response?.[0],c=t?.indicators?.quote?.[0]?.close||[],bars=c.map((p,i)=>({c:norm(p),t:t.timestamp?.[i]})).filter(v=>v.c>0&&v.t>0);if(bars.length)quotes[v.symbol]={...quote(bars),source:'yahoo'};}}catch{}}
+ await Promise.all(Array.from({length:Math.min(4,jobs.length)},async()=>{while(next<jobs.length){const [s,c]=jobs[next++];if(quotes[s])continue;if(!qualified.test(s)&&!(c?coinRE:symRE).test(s)){quotes[s]=null;continue;}try{if(c){try{quotes[s]=await spotQuote(s,ctx);continue;}catch{}}if(qualified.test(s)){const j=await get('scanner.tradingview.com','/symbol',{symbol:s,fields:'name,exchange,close,change,time'},ctx);if(j.name?.toUpperCase()!==s.split(':')[1]||!(norm(j.close)>0))unavailable();quotes[s]={p:+j.close,chg:norm(j.change)===null?null:+j.change/100,t:epoch(j.time),source:'tradingview:'+s.split(':')[0]};}
+ else{const j=c?await crypto(s,'1d',2,ctx):await chart(s,'1d','5d',ctx),q=quote(j.bars);const m=j.meta;if(!c&&m?.regularMarketPrice>0&&epoch(m.regularMarketTime)){q.p=+m.regularMarketPrice;q.t=epoch(m.regularMarketTime);q.chg=m.previousClose>0?q.p/m.previousClose-1:null;}quotes[s]={...q,source:j.source};}}catch{quotes[s]=null;}}}));result={ok:true,quotes};}
  else{let sym;try{sym=decodeURIComponent(path.slice(3)).toUpperCase();}catch{bad();}const iv=getP('interval')||'1d';if(path.startsWith('/b/')){const lim=getP('limit')||'1000';if(!coinRE.test(sym)||!Object.hasOwn(steps,iv)||!/^\d{1,5}$/.test(lim)||+lim<1||+lim>12000)bad();result=await crypto(sym,iv,+lim,ctx);}else{if(!symRE.test(sym)||!Object.hasOwn(stocks,iv))bad();const range=getP('range')||stocks[iv][1];if(!ranges.includes(range))bad();const {meta,...out}=await chart(sym,iv,ranges[Math.min(ranges.indexOf(range),ranges.indexOf(stocks[iv][1]))],ctx);result=out;}}
  return reply(result,200,head);}catch(e){return reply({ok:false,error:e.status===400?e.message:'Données de marché indisponibles pour cette demande.'},e.status===400?400:502,head);}
  };

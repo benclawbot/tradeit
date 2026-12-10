@@ -57,35 +57,56 @@
       return transact("readwrite",store=>{const req=store.get(current);req.onsuccess=()=>{if(!validRecord(req.result)||req.result.rev<rev)store.delete(current);};});
     }};
   }
-  function create(primary,backup,now=Date.now){
-    let state={key:"",rev:0}, init, queue=Promise.resolve();
-    const safeRead=adapter=>Promise.resolve().then(()=>adapter.read()).catch(()=>null);
-    function ready(){
-      return init||=(Promise.all([safeRead(primary),safeRead(backup)]).then(([a,b])=>{
-        const newest=[a,b].filter(validRecord).sort((x,y)=>y.rev-x.rev)[0];
-        if(newest)state=newest;
-      }));
+  function create(primary,backup,now=Date.now,events={}){
+    let state={key:"",rev:0},init,queue=Promise.resolve(),epoch=0,session=null;
+    const safeRead=adapter=>Promise.resolve().then(()=>adapter.read()).catch(()=>undefined);
+    async function reload(){
+      const generation=epoch;
+      const [a,b]=await Promise.all([safeRead(primary),safeRead(backup)]);
+      if(generation===epoch&&(a!==undefined||b!==undefined))state=[a,b].filter(validRecord).sort((x,y)=>y.rev-x.rev || Number(!y.key)-Number(!x.key))[0]||{key:"",rev:0};
     }
-    function set(raw){
+    function ready(){return init||=(reload());}
+    function invalidate(){epoch++;state={key:"",rev:0};init=reload();try{events.changed?.();}catch{}}
+    events.listen?.(invalidate);
+    async function persist(key){
+      // Read inside the origin-wide write lock, not just once when opening the tab.
+      await reload();
+      const record={key,rev:Math.max(now(),state.rev+1)};
+      for(const [store,other] of [[primary,backup],[backup,primary]]){
+        try{await store.write(record);}catch{continue;}
+        try{await other.clearBefore(record.rev);}catch{}
+        epoch++;state=record;init=Promise.resolve();return;
+      }
+      throw Error("This window couldn’t save the key. Try session-only mode or open TradeIt directly in your browser.");
+    }
+    function set(raw,{remember=true}={}){
       const key=String(raw||"").replace(/\u200b/g,"").trim();
       if(key&&!validKey(key))return Promise.reject(new TypeError("Use the letters and numbers from your Alpha Vantage key."));
-      const save=queue.then(async()=>{
+      const action=async()=>{
         await ready();
-        const record={key,rev:Math.max(now(),state.rev+1)};
-        for(const [store,other] of [[primary,backup],[backup,primary]]){
-          try{await store.write(record);}catch{continue;}
-          state=record;
-          // Keep one current copy. An empty new record blocks restoration of an old copy
-          // even if that other storage backend is temporarily inaccessible.
-          try{await other.clearBefore(record.rev);}catch{}
-          return;
-        }
-        throw Error("This window couldn’t save the key. Open TradeIt directly in Safari or from its Home Screen icon, then try again.");
-      });
-      queue=save.catch(()=>{});
-      return save;
+        if(key&&!remember){await reload();if(state.key){await persist("");events.notify?.();}session=key;return;}
+        if(!key&&session!==null&&!state.key){session=null;return;}
+        await persist(key);session=null;events.notify?.();
+      };
+      const save=queue.then(()=>events.lock?events.lock(action):action());queue=save.catch(()=>{});return save;
     }
-    return Object.freeze({ready,get:()=>state.key,set});
+    return Object.freeze({ready,get:()=>session??state.key,mode:()=>session!==null?'session':state.key?'device':'none',set,invalidate});
   }
-  root.TradeItKeyVault=Object.freeze({create,open:()=>create(local(()=>root.localStorage),database(()=>root.indexedDB))});
+  const signal='tradeit.key-invalidation.v1';
+  function open(){
+    let channel;try{if(root.BroadcastChannel)channel=new root.BroadcastChannel(signal);}catch{}
+    const legacyStorage=local(()=>root.localStorage);
+    // New secrets live only in IndexedDB. A localStorage.setItem(secret) would
+    // expose both old and new values in the native cross-tab StorageEvent.
+    const tombstone=legacyStorage.write;legacyStorage.write=async record=>{if(record.key)throw Error("Legacy storage is read-only");return tombstone(record);};
+    return create(database(()=>root.indexedDB),legacyStorage,Date.now,{
+      listen(fn){channel?.addEventListener('message',e=>{if(e.data==='invalidate')fn();});
+        root.addEventListener?.('storage',e=>{if(e.key===signal||e.key===current||e.key===legacy||e.key===null)fn();});
+        root.addEventListener?.('pageshow',fn);root.document?.addEventListener('visibilitychange',()=>{if(!root.document.hidden)fn();});},
+      lock:root.navigator?.locks?.request?fn=>root.navigator.locks.request(signal,fn):null,
+      notify(){try{channel?.postMessage('invalidate');}catch{}try{root.localStorage.setItem(signal,Date.now()+':'+Math.random());}catch{}},
+      changed(){try{root.dispatchEvent(new Event('tradeit-key-invalidated'));}catch{}}
+    });
+  }
+  root.TradeItKeyVault=Object.freeze({create,open});
 })(window);

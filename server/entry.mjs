@@ -1,4 +1,6 @@
 import {handleMarket} from "./market.mjs";
+import {createRelayGuard} from "./relay-guard.mjs";
+const guardedMarket=createRelayGuard(handleMarket);
 import {assets} from "./assets.mjs";
 
 const media = {
@@ -28,7 +30,7 @@ export default {
     }
     if (/^\/(s|wl|tv|q\/[^/]+|b\/[^/]+)$/.test(pathname)) {
       try {
-        const market = await handleMarket(request, env, ctx);
+        const market = await guardedMarket(request, env, ctx);
         if (market) return market;
       } catch (_) {
         return Response.json({ok:false,error:"Market data is temporarily unavailable"}, {status:502});
