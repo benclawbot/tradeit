@@ -2,7 +2,7 @@
 // production client and production service worker all run unmodified.
 import http from 'node:http';
 import {once} from 'node:events';
-import worker from '../dist/server/index.js';
+let originSerial=0;
 const timestamps=Array.from({length:72},(_,i)=>1704067200+i*86400);
 const closes=timestamps.map((_,i)=>110+i*.25);
 export const lastClose=closes.at(-1);
@@ -17,6 +17,9 @@ export async function syntheticProvider(input){
   return new Response('No synthetic provider for this endpoint',{status:404});
 }
 export async function originFixture({publicResearchFixture}={}){
+  // Each browser test models a separate app/Worker isolate. Sharing the entry
+  // module would also share its per-client budget across unrelated origins.
+  const {default:worker}=await import('../dist/server/index.js?fixture='+String(++originSerial));
   const realFetch=globalThis.fetch;globalThis.fetch=syntheticProvider;
   let previous=false,shellUnavailable=false;
   const server=http.createServer(async(req,res)=>{
