@@ -2141,7 +2141,7 @@
       document.execCommand("insertText", false, txt);
     });
     document.addEventListener("click", e => {
-      if (!box.contains(e.target) && e.target !== input && !e.target.closest?.("#wl-add, .watchlist-editor, #wl-row-menu")) {
+      if (!box.contains(e.target) && e.target !== input && !e.target.closest?.("#wl-add, #wl-row-menu")) {
         if (!box.classList.contains("hidden") || searchTimer) dismissTickerSearch();
         if(watchAdd)finishWatchAdd(false);
       }
@@ -2487,7 +2487,17 @@
         btn.setAttribute("aria-expanded",String(!folded));
         label.textContent=g.name || "Ungrouped"; count.textContent=String(g.tickers.length);
         chev.textContent=folded?"▸":"▾"; chev.setAttribute("aria-hidden","true");
-        btn.append(chev,label,count); li.append(btn);ul.append(li);
+        btn.className="wl-section-toggle";
+        btn.append(chev,label,count); li.append(btn);
+        if (g.id) {
+          const more=document.createElement("button");
+          more.type="button";more.className="wl-header-action wl-section-actions";
+          more.textContent="⋯";more.title="Actions for section "+g.name;
+          more.setAttribute("aria-label",more.title);more.setAttribute("aria-haspopup","dialog");
+          more.onclick=()=>showWatchSectionMenu(g.id,li);
+          li.append(more);
+        }
+        ul.append(li);
         btn.onclick=()=>{const set=state.foldedGroups[state.wlActive];if(folded)set.delete(g.id);else set.add(g.id);renderWatchlist();queueVisibleQuotes();};
         if(folded)continue;
       }
@@ -2567,47 +2577,120 @@
     dialog.addEventListener("pointerdown",e=>{outside=e.target===dialog;});
     dialog.addEventListener("click",e=>{if(outside&&e.target===dialog)dialog.close();outside=false;});
   }
-  function openWatchSection(id) {
-    const prompt = $("#wl-new-section"), input = $("#wl-new-section-name");
-    const note = $("#wl-new-section-feedback"), idx = state.wlActive;
-    input.value = ""; note.textContent = "";
-    $("#wl-new-section-around").textContent = "The new section starts with " + id + ".";
-    const form = prompt.querySelector("form");
-    form.onsubmit = e => {
+  function openWatchSection({above="", rename=""}={}) {
+    const prompt=$("#wl-new-section"), input=$("#wl-new-section-name"), note=$("#wl-new-section-feedback");
+    const idx=state.wlActive, model=watchModel();
+    const existing=rename&&watchMeta(idx).sections.find(section=>section.id===rename);
+    if (rename&&!existing) return;
+    input.value=existing?.name||"";note.textContent="";
+    $("#wl-new-section-title").textContent=rename?"Rename section":above?"Add section above":"New section";
+    $("#wl-new-section-around").textContent=above?"The new section starts with "+above+".":"";
+    $("#wl-section-submit").textContent=rename?"Save section":"Create section";
+    prompt.querySelector("form").onsubmit=e=>{
       e.preventDefault();
-      if (state.wlActive !== idx || !state.watchlist.some(w=>w.id===id)) {
-        prompt.close(); return;
+      if (state.wlActive!==idx) {prompt.close();return;}
+      const meta=watchMeta(idx);
+      const name=Array.from(input.value.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim());
+      if (!name.length || name.length>model.MAX_NAME) {note.textContent="Enter a section name up to "+model.MAX_NAME+" characters.";return;}
+      const val=name.join("");
+      if (meta.sections.some(g=>g.id!==rename&&g.name.toLowerCase()===val.toLowerCase())) {
+        note.textContent="A section already has that name.";return;
       }
-      const before = displayedWatchOrder();
-      const next = watchModel().sectionAbove(before, watchMeta(idx), id, input.value);
-      if (!next) {note.textContent="Choose a unique section name (up to "+watchModel().MAX_NAME+" characters).";return;}
-      useManualOrder();
-      storeTickers(idx,before);
+      if (!rename && meta.sections.length>=model.MAX_SECTIONS) {note.textContent="This list already has the maximum number of sections.";return;}
+      const before=above?displayedWatchOrder():null;
+      const next=rename?model.rename(meta,rename,val):above?model.sectionAbove(before,meta,above,val):model.create(meta,val);
+      if (!next) {note.textContent="That ticker is no longer in the list.";return;}
+      if (above) {useManualOrder();storeTickers(idx,before);}
       state.watchMeta[idx]=next;
       prompt.close();
       watchCommit();
     };
-    prompt.showModal();
-    input.focus();
+    prompt.showModal();input.focus();if(rename)input.select();
+  }
+  function openWatchActionMenu(anchor,title,stillValid) {
+    const dialog=$("#wl-row-menu");
+    if (!anchor || dialog.open || document.querySelector("dialog[open]")) return null;
+    const content=$("#wl-row-menu-items");
+    $("#wl-row-menu-caption").textContent=title;
+    content.replaceChildren();
+    const action=(label,icon,run,opts={})=>{
+      const b=document.createElement("button"),glyph=document.createElement("span");
+      b.type="button";b.className="wl-menu-action"+(opts.danger?" danger":"");b.disabled=!!opts.disabled;
+      glyph.textContent=icon;glyph.setAttribute("aria-hidden","true");b.append(document.createTextNode(label),glyph);
+      b.onclick=()=>{dialog.close();if(stillValid())run();};
+      content.append(b);return b;
+    };
+    return {dialog,content,action,show(){
+      const rect=anchor.getBoundingClientRect();
+      dialog.showModal();
+      const width=dialog.offsetWidth,height=dialog.offsetHeight;
+      const x=Math.max(8,Math.min(innerWidth-width-8,rect.right-width));
+      const below=rect.bottom+5;
+      const safeTop=8+Math.max(0,document.querySelector(".topbar")?.getBoundingClientRect().top||0);
+      const y=below+height<innerHeight-8?below:rect.top-height-5>=safeTop
+        ?rect.top-height-5:Math.max(safeTop,Math.min(innerHeight-height-8,rect.top+8));
+      dialog.style.left=x+"px";dialog.style.top=y+"px";
+      $("#wl-row-menu-close").focus({preventScroll:true});
+    }};
+  }
+  function openTickerSectionMove(id) {
+    const idx=state.wlActive, meta=watchMeta(idx), prompt=$("#wl-move-section"), select=$("#wl-move-section-select");
+    $("#wl-move-section-title").textContent="Move "+id+" to section";
+    select.replaceChildren(...[{id:"",name:"Ungrouped"},...meta.sections].map(g=>{
+      const o=document.createElement("option");o.value=g.id;o.textContent=g.name;return o;
+    }));
+    select.value=meta.byTicker[id]||"";
+    prompt.querySelector("form").onsubmit=e=>{
+      e.preventDefault();
+      if (state.wlActive===idx && state.watchlist.some(w=>w.id===id)) {
+        const target=select.value, current=watchMeta(idx);
+        state.watchMeta[idx]=watchModel().assign(current,id,target);
+        state.foldedGroups[idx].delete(target);
+        watchCommit();queueVisibleQuotes();
+      }
+      prompt.close();
+    };
+    prompt.showModal();select.focus();
+  }
+  function confirmWatchSectionDelete(id,name) {
+    const idx=state.wlActive, prompt=$("#wl-delete-section");
+    $("#wl-delete-section-title").textContent="Delete section “"+name+"”?";
+    prompt.querySelector("form").onsubmit=e=>{
+      e.preventDefault();
+      if (state.wlActive===idx) {
+        state.watchMeta[idx]=watchModel().remove(watchMeta(idx),id);
+        state.foldedGroups[idx].delete(id);
+        watchCommit();
+      }
+      prompt.close();
+    };
+    prompt.showModal();$("#wl-delete-section-cancel").focus();
+  }
+  function showWatchSectionMenu(id,anchor) {
+    const idx=state.wlActive, sections=watchMeta(idx).sections, at=sections.findIndex(g=>g.id===id);
+    if (at<0) return;
+    const name=sections[at].name;
+    const m=openWatchActionMenu(anchor,name,()=>state.wlActive===idx&&watchMeta(idx).sections.some(g=>g.id===id));
+    if (!m) return;
+    const move=delta=>{state.watchMeta[idx]=watchModel().moveSection(watchMeta(idx),id,delta);watchCommit();};
+    m.action("Rename section","✎",()=>openWatchSection({rename:id}));
+    m.action("Move section up","↑",()=>move(-1),{disabled:at===0});
+    m.action("Move section down","↓",()=>move(1),{disabled:at===sections.length-1});
+    m.action("Delete section","×",()=>confirmWatchSectionDelete(id,name),{danger:true});
+    m.show();
   }
   function showWatchRowMenu(id) {
-    const idx = state.wlActive, w = state.watchlist.find(w=>w.id===id);
-    const dialog = $("#wl-row-menu"), anchor = [...$("#wl-list").children].find(r=>r.dataset.id===id);
-    if (!w || !anchor || dialog.open || document.querySelector("dialog[open]")) return;
-    const content = $("#wl-row-menu-items"), caption = $("#wl-row-menu-caption");
-    caption.textContent = id; content.replaceChildren();
-    const action = (label, icon, run, opts={}) => {
-      const b = document.createElement("button"), glyph = document.createElement("span");
-      b.type="button"; b.className="wl-menu-action"+(opts.danger?" danger":""); b.disabled=!!opts.disabled;
-      glyph.textContent=icon; glyph.setAttribute("aria-hidden","true");
-      b.append(document.createTextNode(label),glyph);
-      b.onclick=()=>{dialog.close();if(state.wlActive===idx&&state.watchlist.some(row=>row.id===id))run();};
-      content.append(b); return b;
-    };
+    const idx=state.wlActive,w=state.watchlist.find(w=>w.id===id);
+    if (!w) return;
+    const anchor=[...$("#wl-list").children].find(r=>r.dataset.id===id);
+    const menu=openWatchActionMenu(anchor,id,()=>state.wlActive===idx&&state.watchlist.some(x=>x.id===id));
+    if (!menu) return;
+    const {action,dialog,content}=menu;
     const group = watchModel().groups(displayedWatchOrder(),watchMeta(idx),wlFlagFilter).find(g=>g.tickers.some(t=>t.id===id));
     const pos = group.tickers.findIndex(t=>t.id===id);
-    action("Add section above","⊟",()=>openWatchSection(id));
+    action("Add section above","⊟",()=>openWatchSection({above:id}));
     action("Add symbol below","⊞",()=>beginWatchAdd(id));
+    if(watchMeta(idx).sections.length)action("Move to section","☷",()=>openTickerSectionMove(id));
     action("Move up","↑",()=>moveWatchlist(id,-1),{disabled:pos===0});
     action("Move down","↓",()=>moveWatchlist(id,1),{disabled:pos===group.tickers.length-1});
     const flags = document.createElement("div");
@@ -2643,46 +2726,55 @@
     });
     sep();
     action("Remove from watchlist","×",()=>removeWatchTicker(idx,id),{danger:true});
-    const rect = anchor.getBoundingClientRect();
-    dialog.showModal();
-    const width = dialog.offsetWidth, height = dialog.offsetHeight;
-    const x = Math.max(8,Math.min(innerWidth-width-8,rect.right-width));
-    const below = rect.bottom + 5;
-    const safeTop = 8 + Math.max(0, document.querySelector(".topbar")?.getBoundingClientRect().top || 0);
-    const y = below+height<innerHeight-8 ? below : rect.top-height-5>=safeTop
-      ? rect.top-height-5 : Math.max(safeTop,Math.min(innerHeight-height-8,rect.top+8));
-    dialog.style.left=x+"px";dialog.style.top=y+"px";
-    $("#wl-row-menu-close").focus({preventScroll:true});
+    menu.show();
   }
 
-  function openWatchlistEditor(){
-    const idx=state.wlActive,model=watchModel();
-    const snap=()=>({symbols:state.watchlists[idx],...watchMeta(idx)});
-    window.TradeItWatchlistEditor.open({name:state.watchNames[idx],snapshot:snap,
-      add:()=>beginWatchAdd(),onClose:reason=>{if(reason==="close")$("#wl-edit").focus();},
-      action:(type,payload)=>{
-        const meta=watchMeta(idx),{id,name,symbol,delta}=payload;
-        if(type==="ticker:remove"){removeWatchTicker(idx,symbol);return;}
-        let next=meta;
-        if(type==="section:add"){
-          next=model.create(meta,name);
-          if(next.sections.length===meta.sections.length)
-            throw Error("Use a unique section name, up to "+model.MAX_NAME+" characters. Maximum "+model.MAX_SECTIONS+" sections.");
-        }
-        else if(type==="section:rename")next=model.rename(meta,id,name);
-        else if(type==="section:delete"){next=model.remove(meta,id);state.foldedGroups[idx].delete(id);}
-        else if(type==="section:move")next=model.moveSection(meta,id,delta);
-        else if(type==="ticker:group"){next=model.assign(meta,symbol,id);state.foldedGroups[idx].delete(id);}
-        else if(type==="ticker:move"){storeTickers(idx,model.moveTicker(state.watchlists[idx],meta,symbol,delta));useManualOrder();}
-        else return;
-        state.watchMeta[idx]=next;watchCommit();
-      }
+  let renameIndex=-1;
+  function dismissWatchRename(focus=false) {
+    renameIndex=-1;
+    $("#wl-rename-form").hidden=true;
+    $("#wl-rename").setAttribute("aria-expanded","false");
+    if(focus && !state.sideCollapsed)$("#wl-rename").focus({preventScroll:true});
+  }
+  function bindWatchlistRename() {
+    const trigger=$("#wl-rename"), form=$("#wl-rename-form"), input=$("#wl-name-input");
+    const note=$("#wl-name-feedback"), save=form.querySelector('button[type="submit"]'), cancel=$("#wl-rename-cancel");
+    trigger.onclick=()=>{
+      if (!form.hidden) {dismissWatchRename(true);return;}
+      renameIndex=state.wlActive;
+      input.value=state.watchNames[renameIndex]||"";note.textContent="";
+      form.hidden=false;trigger.setAttribute("aria-expanded","true");input.focus();input.select();
+    };
+    cancel.onclick=()=>dismissWatchRename(true);
+    form.addEventListener("keydown",e=>{
+      if(e.key==="Escape"&&!save.disabled){e.preventDefault();e.stopPropagation();dismissWatchRename(true);}
     });
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(save.disabled||renameIndex!==state.wlActive)return;
+      const idx=renameIndex, before=state.watchNames;
+      try {
+        const next=window.TradeItWatchlistStore.renameAt(watchCollection(),idx,input.value);
+        if(next.listNames[idx]===before[idx]) {dismissWatchRename(true);return;}
+        save.disabled=cancel.disabled=true;
+        state.watchNames=next.listNames;syncWatchlistSelector();
+        try {await persistWatchCollection(next);}
+        catch(error) {
+          if(state.watchNames===next.listNames){
+            state.watchNames=before;syncWatchlistSelector();
+          }
+          throw error;
+        }
+        if(renameIndex===idx)dismissWatchRename(true);
+      }catch(error){note.textContent=error.message||"Could not rename this watchlist.";}
+      finally{save.disabled=cancel.disabled=false;}
+    };
   }
 
   /** Replier / étendre le panneau Favoris (le chart gagne la place libérée). */
   function setSide(open) {
     state.sideCollapsed = !open;
+    if(!open)dismissWatchRename();
     $("#side").classList.toggle("collapsed", state.sideCollapsed);
     $("#side-collapse").textContent = open ? "»" : "«";
     $("#btn-wl").classList.toggle("on", open);
@@ -2759,6 +2851,7 @@
   }
   function setWatchlist(idx) {
     if (!Number.isInteger(idx)||idx<0||idx>=state.watchlists.length) return;
+    dismissWatchRename();
     wlFlagFilter="";
     state.wlActive=idx;state.watchlist=state.watchlists[idx];
     invalidateWatchQuotes();
@@ -2768,6 +2861,7 @@
   async function applyWatchCollection(next){
     if(wlTimer){clearTimeout(wlTimer);wlTimer=null;}
     await persistWatchCollection(next);
+    dismissWatchRename();
     wlFlagFilter="";
     mountWatchCollection(next);
     invalidateWatchQuotes();
@@ -2810,11 +2904,16 @@
     $("#wl-list").addEventListener("scroll",queueVisibleQuotes,{passive:true});
     closeWithBackdrop($("#wl-row-menu"));
     closeWithBackdrop($("#wl-new-section"));
+    closeWithBackdrop($("#wl-move-section"));
+    closeWithBackdrop($("#wl-delete-section"));
+    $("#wl-move-section-cancel").onclick=()=>$("#wl-move-section").close();
+    $("#wl-delete-section-cancel").onclick=()=>$("#wl-delete-section").close();
+    bindWatchlistRename();
     $("#wl-row-menu-close").onclick=()=>$("#wl-row-menu").close();
     $("#wl-new-section-cancel").onclick=()=>$("#wl-new-section").close();
     initSideResize();
     $("#wl-add").addEventListener("click",beginWatchAdd);
-    $("#wl-edit").addEventListener("click",openWatchlistEditor);
+    $("#wl-add-section").addEventListener("click",()=>openWatchSection());
     $("#wl-import").addEventListener("click",openWatchImport);
     $("#wl-switch").addEventListener("change",e=>setWatchlist(+e.target.value));
     bindDeleteWatchlist();

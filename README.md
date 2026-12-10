@@ -34,7 +34,7 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 3. Hold a ticker row and drag it to reorder it. Hold and release on the same row (or right-click it on a computer) to insert a section above, add a ticker below, move the row, flag it, open its chart or details, or remove it.
 4. Choose a flag in that row menu, then tap its color above the list to show only matching tickers. Tap **All** to clear the filter. You can set a one-shot price alert from the same menu. It checks independently while TradeIt is open and visible, even for symbols outside the selected list. Stale or undated quotes cannot trigger. Stocks may use recent closing prices and FX may use dated reference rates; there are no push or background alerts. The TradingView link opens an external chart; TradeIt cannot place orders.
 
-Use **Edit watchlist** for managing whole sections. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
+Tap the pencil next to the watchlist selector to rename the current list right there. Use **+ Section** for a new section, the section’s **⋯** menu to rename, move, or delete it, and a ticker’s **Move to section** action to assign it. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
 
 ## Install and storage
 

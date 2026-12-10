@@ -35,3 +35,16 @@ test("deletion removes only one list, preserves other sections and selects a nei
  const only=store.restore({lists:[[{id:"AAPL"}]],listNames:["A"]},[],model),none=store.deleteAt(only,0,model);
  same(none.lists,[[]]);assert.equal(none.active,0);assert.equal(only.lists[0][0].id,"AAPL");
 });
+test("rename normalizes the name without changing lists, groups, active selection or the original",()=>{
+ const c=store.restore({lists:[[{id:"MSFT"}],[]],listNames:["Focus","Travel"],active:1},[],model);
+ const r=store.renameAt(c,0,"  Cafe\u0301\t picks ");
+ assert.equal(r.listNames[0],"Café picks");assert.equal(r.listNames[1],"Travel");assert.equal(c.listNames[0],"Focus");assert.equal(r.lists,c.lists);assert.equal(r.grouping,c.grouping);assert.equal(r.active,1);
+ assert.equal(store.renameAt(c,0,"FOCUS").listNames[0],"FOCUS");
+});
+test("rename rejects empty, conflicting, oversized names and invalid list indices",()=>{
+ const c=store.restore({lists:[[],[]],listNames:["Tech","Café"]},[],model);
+ for(const invalid of [null,"  \x00\n", "🦊".repeat(73)," cAFE\u0301 "])assert.throws(()=>store.renameAt(c,0,invalid));
+ assert.equal(store.renameAt(c,0,"🦊".repeat(72)).listNames[0],"🦊".repeat(72));
+ for(const i of [-1,2,0.5,"0"])assert.throws(()=>store.renameAt(c,i,"New"));
+ same(c.listNames,["Tech","Café"]);
+});

@@ -2,7 +2,8 @@
 (function(root){
   "use strict";
   const MAX_LISTS=120;
-  const cleanName=(name,fallback)=>Array.from(String(name||"").normalize("NFC").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim()).slice(0,72).join("")||fallback;
+  const sanitize=name=>String(name||"").normalize("NFC").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim();
+  const cleanName=(name,fallback)=>Array.from(sanitize(name)).slice(0,72).join("")||fallback;
   function reserve(name,names){
     const picked=cleanName(name,"Imported watchlist"), base=Array.from(picked), taken=new Set(names.map(n=>n.toLocaleLowerCase()));
     let next=picked,n=2;
@@ -31,6 +32,15 @@
     group.active=current.lists.length+(Number.isInteger(selectedIndex)&&selectedIndex>=0&&selectedIndex<parsed.length?selectedIndex:0);
     return group;
   }
+  function renameAt(current,index,newName){
+    if(!Number.isInteger(index)||index<0||index>=current.lists.length)throw Error("That watchlist no longer exists.");
+    const name=typeof newName==="string"?sanitize(newName):"";
+    if(!name)throw Error("Enter a watchlist name.");
+    if(Array.from(name).length>72)throw Error("Use at most 72 characters for the watchlist name.");
+    if(current.listNames.some((n,i)=>i!==index&&sanitize(n).toLowerCase()===name.toLowerCase()))throw Error("A watchlist with that name already exists.");
+    const listNames=current.listNames.slice();listNames[index]=name;
+    return {...current,listNames};
+  }
   function deleteAt(current,idx,model){
     if(!Number.isInteger(idx)||idx<0||idx>=current.lists.length)throw Error("That watchlist no longer exists.");
     const remaining={lists:current.lists.filter((_,i)=>i!==idx),listNames:current.listNames.filter((_,i)=>i!==idx),grouping:current.grouping.filter((_,i)=>i!==idx)};
@@ -38,5 +48,5 @@
     remaining.active=current.active===idx?Math.min(idx,remaining.lists.length-1):current.active>idx?current.active-1:current.active;
     return remaining;
   }
-  root.TradeItWatchlistStore=Object.freeze({restore,append,deleteAt,MAX_LISTS});
+  root.TradeItWatchlistStore=Object.freeze({restore,append,renameAt,deleteAt,MAX_LISTS});
 })(window);

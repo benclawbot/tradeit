@@ -15,11 +15,10 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <script src="js/ios-safe-area.js?build=audit15"></script>
 <link rel="stylesheet" href="css/styles.css?build=audit15">
-<link rel="stylesheet" href="./css/mobile.css?build=audit15">
+<link rel="stylesheet" href="./css/mobile.css?build=lists17">
 <link rel="stylesheet" href="css/drawing-guide.css?build=audit15">
-<link rel="stylesheet" href="css/watchlist-editor.css?build=audit15">
 <link rel="stylesheet" href="css/watchlist-import-ui.css?build=audit15">
-<link rel="stylesheet" href="css/watchlist-actions.css?build=audit15">
+<link rel="stylesheet" href="css/watchlist-actions.css?build=lists17">
 </head>
 <body>
 
@@ -141,11 +140,20 @@
   <div class="side-head">
     <span class="side-title">WATCHLIST</span>
     <select class="wl-picker" id="wl-switch" aria-label="Select watchlist"></select>
+    <button type="button" id="wl-rename" class="wl-header-action" aria-label="Rename watchlist" title="Rename watchlist" aria-controls="wl-rename-form" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6 4 4M4 20l4-.7L20 7.2 16.8 4 4.7 16Z"/></svg>
+    </button>
     <button id="side-collapse" title="Collapse / expand panel">»</button>
   </div>
+  <form id="wl-rename-form" class="wl-inline-name" hidden>
+    <label for="wl-name-input">Watchlist name</label>
+    <div><input id="wl-name-input" type="text" maxlength="144" required autocomplete="off" aria-describedby="wl-name-feedback">
+    <button type="submit">Save</button><button type="button" id="wl-rename-cancel" aria-label="Cancel rename">×</button></div>
+    <p id="wl-name-feedback" role="status"></p>
+  </form>
   <div class="wl-organize-bar">
     <button id="wl-add" type="button">+ Add ticker</button>
-    <button id="wl-edit" type="button">Edit watchlist</button>
+    <button id="wl-add-section" type="button">+ Section</button>
     <button id="wl-import" type="button">Import lists</button>
     <button id="wl-delete" type="button" class="wl-delete-button" aria-label="Delete list">Delete list</button>
   </div>
@@ -237,7 +245,7 @@
 <script src="js/chart-pinch.js?build=audit15"></script>
 <script src="js/chart-auto-axis.js?build=audit15"></script>
 <dialog id="wl-row-menu" class="wl-row-menu" aria-labelledby="wl-row-menu-caption">
-  <header><h2 id="wl-row-menu-caption"></h2><button id="wl-row-menu-close" type="button" aria-label="Close symbol actions">×</button></header>
+  <header><h2 id="wl-row-menu-caption"></h2><button id="wl-row-menu-close" type="button" aria-label="Close actions">×</button></header>
   <div id="wl-row-menu-items"></div>
 </dialog>
 <dialog id="wl-new-section" class="wl-section-prompt" aria-labelledby="wl-new-section-title">
@@ -246,19 +254,32 @@
     <p id="wl-new-section-around"></p>
     <label>Section name <input id="wl-new-section-name" type="text" maxlength="48" required autocomplete="off"></label>
     <p id="wl-new-section-feedback" role="status"></p>
-    <div><button id="wl-new-section-cancel" type="button">Cancel</button><button type="submit">Create section</button></div>
+    <div><button id="wl-new-section-cancel" type="button">Cancel</button><button type="submit" id="wl-section-submit">Create section</button></div>
+  </form>
+</dialog>
+<dialog id="wl-move-section" class="wl-section-prompt" aria-labelledby="wl-move-section-title">
+  <form>
+    <h2 id="wl-move-section-title">Move to section</h2>
+    <label>Destination <select id="wl-move-section-select"></select></label>
+    <div><button id="wl-move-section-cancel" type="button">Cancel</button><button type="submit">Move ticker</button></div>
+  </form>
+</dialog>
+<dialog id="wl-delete-section" class="wl-section-prompt" aria-labelledby="wl-delete-section-title">
+  <form>
+    <h2 id="wl-delete-section-title">Delete section?</h2>
+    <p>Its tickers will stay in this watchlist under Ungrouped.</p>
+    <div><button id="wl-delete-section-cancel" type="button">Cancel</button><button type="submit" class="wl-remove-section">Delete section</button></div>
   </form>
 </dialog>
 <script src="js/watchlist-alerts.js?build=audit15"></script>
 <script src="js/watchlist-model.js?build=audit15"></script>
-<script src="js/watchlist-store.js?build=audit15"></script>
+<script src="js/watchlist-store.js?build=lists17"></script>
 <script src="js/watchlist-import-parser.js?build=audit15"></script>
 <script src="js/watchlist-import-ui.js?build=audit15"></script>
-<script src="js/watchlist-editor.js?build=audit15"></script>
 <script src="js/floating-panels.js?build=audit15"></script>
 <script src="js/chart-feed-controller.js?build=audit15"></script>
 <script src="js/watchlist-quotes.js?build=audit15"></script>
-<script src="js/app.js?build=selection16"></script>
+<script src="js/app.js?build=lists17"></script>
 <script src="js/symbol-info.js?build=audit15"></script>
 <script src="./js/mobile-nav.js?build=selection16"></script>
 </body>
