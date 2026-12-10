@@ -28,7 +28,17 @@ test('local TXT + CSV import: preview, ignore invalid file, choose list, preserv
   expect(uploads).toEqual([]);
 });
 test('old installed release updates, retires old cache and can cold-reload its shell during outage',async({page,context,site,browserName})=>{
+  // Model the actual pre-v2 on-device state on this same origin.
+  await page.addInitScript(()=>{
+    if(localStorage.getItem('legacyFixtureSeeded'))return;
+    localStorage.setItem('legacyFixtureSeeded','1');
+    localStorage.setItem('tradeit.workspace.v1:watchlist.json',JSON.stringify({
+      lists:[[{id:'AAPL',name:'Apple',cls:'stock'}],[{id:'MSFT',name:'Microsoft',cls:'stock'}]],
+      listNames:['Holdings','Ideas'],active:1
+    }));
+  });
   site.previous(true);await page.goto(site.url);
+  await watch(page);await expect(page.locator('#wl-switch option:checked')).toHaveText('Ideas');
   await expect.poll(()=>page.evaluate(async()=>!!navigator.serviceWorker.controller && (await caches.keys()).includes('tradeit-shell:/:legacy-smoke'))).toBe(true);
   site.previous(false);await page.evaluate(async()=>{await (await navigator.serviceWorker.ready).update()});
   await expect.poll(()=>page.evaluate(async()=>{const n=await caches.keys();return !n.includes('tradeit-shell:/:legacy-smoke') && n.some(x=>x.startsWith('tradeit-shell:'))})).toBe(true);
@@ -39,6 +49,8 @@ test('old installed release updates, retires old cache and can cold-reload its s
   // WebKit checks a real 503 outage; Chromium also loses network transport entirely.
   if(browserName==='chromium')await context.setOffline(true);
   await page.reload({waitUntil:'domcontentloaded'});await expect(page.locator('#symA')).not.toHaveText('—');await watch(page);
+  await expect(page.locator('#wl-switch option:checked')).toHaveText('Ideas');
+  await expect(page.locator('#wl-list [data-id="MSFT"]')).toHaveCount(1);
   await page.locator('#wl-import').click();await expect(page.getByRole('dialog',{name:'Import watchlists'})).toBeVisible();
 });
 test('phone drawers and dialogs fit without horizontal overflow; chart navigation recovers',async({page,isMobile,site})=>{
@@ -59,7 +71,7 @@ test('a healthy native stock feed works without a key and workspace export stays
   await page.goto(site.url);
   await watch(page);
   await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
-  await expect(page.locator('#stA')).toContainText(/yahoo/i);
+  await expect(page.locator('#price-context-A')).toContainText(/yahoo/i);
   await expect(page.locator('#paneA .stock-chart-fallback')).toHaveCount(0);
   const next=page.locator('#mob-nav [data-dest="settings"]');
   if(await next.isVisible())await next.click();else await page.locator('#btn-data-settings').click();
@@ -70,4 +82,24 @@ test('a healthy native stock feed works without a key and workspace export stays
   await dialog.getByRole('button',{name:'Export workspace'}).click();
   const download=await received;
   expect(download.suggestedFilename()).toMatch(/^TradeIt-backup-.*\.json$/);
+});
+
+
+test('indicator summary can collapse per pane without removing plots, and stays collapsed',async({page,site})=>{
+  await page.addInitScript(()=>{
+    if(!localStorage.getItem('tradeit.workspace.v1:layout.json'))
+      localStorage.setItem('tradeit.workspace.v1:layout.json',JSON.stringify({panes:[{sym:'AAPL',cls:'stock',interval:'1d',indicators:['VOL']}]}));
+  });
+  await page.goto(site.url);
+  const toggle=page.locator('#legend-A button');
+  await expect(toggle).toHaveText('1 indicator');
+  await expect(page.locator('#paneA .ind-legend-close')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await expect(page.locator('#paneA .ind-legend-close')).toBeHidden();
+  await expect(page.locator('#paneA .ind-legend-close')).toHaveCount(1);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await toggle.click();
+  await expect(page.locator('#paneA .ind-legend-close')).toBeVisible();
 });

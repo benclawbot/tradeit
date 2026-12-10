@@ -19,7 +19,7 @@ A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a sym
 
 ## Start charting
 
-Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. Each drawing tool shows what it does and how many taps it needs. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
+Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. The chart price shows the source and provider period/date when available. The indicator chevron collapses labels to one line without turning off the plots. Each drawing tool shows what it does and how many taps it needs. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
 
 | Market | What the chart shows |
 | --- | --- |
@@ -34,7 +34,7 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 3. Hold a ticker row and drag it to reorder it. Hold and release on the same row (or right-click it on a computer) to insert a section above, add a ticker below, move the row, flag it, open its chart or details, or remove it.
 4. Choose a flag in that row menu, then tap its color above the list to show only matching tickers. Tap **All** to clear the filter. You can set a one-shot price alert from the same menu. It checks independently while TradeIt is open and visible, even for symbols outside the selected list. Stale or undated quotes cannot trigger. Stocks may use recent closing prices and FX may use dated reference rates; there are no push or background alerts. The TradingView link opens an external chart; TradeIt cannot place orders.
 
-Tap the pencil next to the watchlist selector to rename the current list right there. Use **+ Section** for a new section, the section’s **⋯** menu to rename, move, or delete it, and a ticker’s **Move to section** action to assign it. Deleting a section moves its tickers to **Ungrouped**. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
+Tap the pencil next to the watchlist selector to rename the current list right there. Use **+ Section** for a new section, the section’s **⋯** menu to rename, move, or delete it, and a ticker’s **Move to section** action to assign it. Deleting a section moves its tickers to **Ungrouped**. Tap **Undo** right after moving or deleting a ticker or section to put it back. **Delete list** asks for confirmation and affects only the selected list, not your chart drawings.
 
 ## Install and storage
 
@@ -44,7 +44,7 @@ Tap the pencil next to the watchlist selector to rename the current list right t
 
 Watchlist imports are read on your device. The complete lists, chart preferences and drawings do not sync across devices. The app requests quotes for the active watchlist and for symbols you have armed as alerts; these symbols are sent to the relay or the named data provider. Inactive lists without armed alerts are not fetched in the background.
 
-Use **Data settings → Workspace backup → Export workspace** to download the saved workspace as JSON. If another tab changed the same file, TradeIt warns instead of overwriting it, and the export includes your unsaved draft separately. Backups do not include API keys.
+Use **Data settings → Workspace backup → Export workspace** to download the saved workspace as JSON. If another tab changed the same file, TradeIt warns instead of overwriting it, and the export includes your unsaved draft separately. Backups do not include API keys. **Restore from backup…** previews a local merge of watchlists, drawings, and missing settings without replacing existing entries. If TradeIt detects an older on-device copy, **Review earlier local watchlists** offers recovery.
 
 An Alpha Vantage key is session-only by default. Choose **Remember on this device** to keep it in that browser. A key is sent directly to Alpha Vantage when needed, not to TradeIt’s server. Safari and the iPad Home Screen app use separate storage. **Test saved key** verifies the connection without revealing the key.
 

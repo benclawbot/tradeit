@@ -179,7 +179,7 @@ window.TD = (() => {
   // No accounts or private data on the public host.
   const workspace=window.TradeItWorkspaceStore?.open();
   function store(){if(!workspace)throw new Error("Workspace storage unavailable");return workspace;}
-  async function postSave(file,content){return store().write(file,content);}
+  async function postSave(file,content,guard){return store().write(file,content,guard);}
   async function getSave(file){return store().read(file);}
   function exportWorkspace(){return store().backup();}
 
@@ -240,7 +240,8 @@ window.TD = (() => {
     dataRoot, fetchJson,
     isCrypto, isIndex, isForex, isBitstamp, mapCrypto, mapForex,
     search, yahoo, binance,
-    loadCandles, loadQuotes, alphaKey, alphaKeyReady, alphaKeyMode:alphaVault.mode, setAlphaKey, testAlphaKey, postSave, getSave, exportWorkspace, tsFr,
+    loadCandles, loadQuotes, alphaKey, alphaKeyReady, alphaKeyMode:alphaVault.mode, setAlphaKey, testAlphaKey, postSave, getSave, exportWorkspace, applyWorkspaceRestore:changes=>store().applyRestore(changes),
+    legacyWatchlistBackup:()=>store().legacyWatchlistBackup(), recoverInvalidLegacyWatchlist:preview=>store().recoverInvalidLegacyWatchlist(preview), tsFr,
     emptyValueFile, loadValueFile, saveValueFile, migrateValueFile
   };
 })();

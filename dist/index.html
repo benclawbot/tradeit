@@ -14,11 +14,11 @@
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <script src="js/ios-safe-area.js?build=audit15"></script>
-<link rel="stylesheet" href="css/styles.css?build=audit15">
+<link rel="stylesheet" href="css/styles.css?build=local18">
 <link rel="stylesheet" href="./css/mobile.css?build=lists17">
 <link rel="stylesheet" href="css/drawing-guide.css?build=audit15">
 <link rel="stylesheet" href="css/watchlist-import-ui.css?build=audit15">
-<link rel="stylesheet" href="css/watchlist-actions.css?build=lists17">
+<link rel="stylesheet" href="css/watchlist-actions.css?build=local18">
 </head>
 <body>
 
@@ -91,6 +91,12 @@
       <span class="pane-status" id="stA"></span>
       <span class="pane-settings" id="setA"></span>
     </div>
+    <div class="price-context" id="price-context-A" aria-label="Chart price and source"><strong>—</strong><span>Awaiting chart data</span></div>
+    <div id="legend-A" class="indicator-summary" hidden>
+      <button type="button" aria-controls="chartA" aria-expanded="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg><span></span>
+      </button>
+    </div>
     <div class="chart-wrap"><div class="chart" id="chartA"></div></div>
     <div class="pane-ranges" id="rangesA"></div>
   </section>
@@ -130,6 +136,12 @@
       <span class="pane-status" id="stB"></span>
       <span class="pane-settings" id="setB"></span>
     </div>
+    <div class="price-context" id="price-context-B" aria-label="Chart price and source"><strong>—</strong><span>Awaiting chart data</span></div>
+    <div id="legend-B" class="indicator-summary" hidden>
+      <button type="button" aria-controls="chartB" aria-expanded="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg><span></span>
+      </button>
+    </div>
     <div class="chart-wrap"><div class="chart" id="chartB"></div></div>
     <div class="pane-ranges" id="rangesB"></div>
   </section>
@@ -165,6 +177,11 @@
   </div>
   <div id="wl-flag-filters" class="wl-flag-filters" role="group" aria-label="Filter watchlist by color" hidden></div>
   <span id="wl-filter-status" class="wl-visually-hidden" aria-live="polite"></span>
+  <div class="wl-local-status" id="wl-local-status" hidden>
+    <p role="status" id="wl-local-message"></p>
+    <button type="button" id="wl-local-reload" hidden>Try again</button>
+    <button type="button" id="wl-local-review" hidden>Review local copy</button>
+  </div>
   <ul id="wl-list"></ul>
   <div id="wl-info" class="wl-info">
     <div id="wl-info-resize" class="wl-info-resize" title="Drag to resize symbol info"></div>
@@ -208,7 +225,21 @@
     <p class="data-note">Download your watchlists, layout, preferences and drawings as JSON. The backup excludes API keys and keeps unsaved drafts separate.</p>
     <p id="workspace-status" role="status"></p>
     <button type="button" class="install-chip" id="workspace-export">Export workspace</button>
+    <button type="button" class="install-chip" id="workspace-restore">Restore from backup…</button>
+    <input id="restore-picker" hidden type="file" accept=".json,application/json">
+    <div id="restore-preview" hidden>
+      <p id="restore-summary" role="status"></p>
+      <button id="restore-apply" type="button" class="install-chip">Merge into this device</button>
+      <button id="restore-cancel" type="button" class="install-chip">Cancel preview</button>
+    </div>
+    <button type="button" class="install-chip" id="workspace-recover" hidden>Review earlier local watchlists</button>
+    <div id="workspace-recovery-confirm" hidden>
+      <p id="workspace-recovery-summary" role="status"></p>
+      <button type="button" class="install-chip" id="workspace-recover-apply">Recover local watchlists</button>
+      <button type="button" class="install-chip" id="workspace-recover-cancel">Cancel recovery</button>
+    </div>
     <p id="workspace-export-result" role="status"></p>
+    <p class="data-note">Watchlists stay in this browser or installed app on this device. Use a backup to move them between browsers or devices.</p>
   </section>
 </dialog>
 
@@ -234,8 +265,8 @@
 <script src="js/stock-directory.js?build=audit15"></script>
 <script src="js/stock-search.js?build=audit15"></script>
 <script src="js/key-vault.js?build=audit15"></script>
-<script src="js/workspace-store.js?build=audit15"></script>
-<script src="js/data.js?build=audit15"></script>
+<script src="js/workspace-store.js?build=local18"></script>
+<script src="js/data.js?build=local18"></script>
 <script src="js/data-settings.js?build=audit15"></script>
 <script src="js/pine/pine-parser.js?build=audit15"></script>
 <script src="js/pine/pine-engine.js?build=audit15"></script>
@@ -277,9 +308,10 @@
 <script src="js/watchlist-import-parser.js?build=audit15"></script>
 <script src="js/watchlist-import-ui.js?build=audit15"></script>
 <script src="js/floating-panels.js?build=audit15"></script>
-<script src="js/chart-feed-controller.js?build=audit15"></script>
+<script src="js/chart-feed-controller.js?build=local18"></script>
 <script src="js/watchlist-quotes.js?build=audit15"></script>
-<script src="js/app.js?build=lists17"></script>
+<script src="js/workspace-restore.js?build=local18"></script>
+<script src="js/app.js?build=local18"></script>
 <script src="js/symbol-info.js?build=audit15"></script>
 <script src="./js/mobile-nav.js?build=selection16"></script>
 </body>

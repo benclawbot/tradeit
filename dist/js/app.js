@@ -365,6 +365,15 @@
       loading: false
     };
     state.panes[id] = p;
+    const legend = $("#legend-" + id);
+    const legendButton = legend.querySelector("button");
+    try { p.legendCollapsed = localStorage.getItem("tradeit.indicatorLegend." + id) === "collapsed"; } catch {}
+    legendButton.addEventListener("click", () => {
+      p.legendCollapsed = !p.legendCollapsed;
+      try {localStorage.setItem("tradeit.indicatorLegend." + id,p.legendCollapsed?"collapsed":"expanded");} catch {}
+      updateIndicatorLegend(id);
+    });
+    p.legend = legend;
     window.TradeItPinch?.attach({chart:p.chart,el});
     window.TradeItChartAutoAxis?.install(p.chart);
     applyPriceGap(id);
@@ -379,7 +388,7 @@
           custom: (info,styles) => candleTooltipLegends(info,styles,p.meta?.referenceOnly)
         }
       },
-      indicator: { tooltip: { offsetLeft: 46, text: { marginLeft: 8, marginRight: 4 } } }
+      indicator: { tooltip: { showRule: p.legendCollapsed ? "none" : "always", offsetLeft: 46, text: { marginLeft: 8, marginRight: 4 } } }
     });
     // Ordre des étiquettes de prix sur l'axe Y : échelle (déjà dessinée en
     // premier), puis ligne de prix, puis cours courant au-dessus de tout.
@@ -903,6 +912,20 @@
     { kind: "gear", icon: IND_GEAR_ICON, left: 30, top: 8, title: "Settings — " }
   ];
 
+  function updateIndicatorLegend(id) {
+    const p = state.panes[id], n = p.indicators.size;
+    const button = p.legend.querySelector("button");
+    p.legend.hidden = n === 0 || Boolean(p.fallback);
+    p.legend.classList.toggle("is-collapsed", Boolean(p.legendCollapsed));
+    button.setAttribute("aria-expanded", String(!p.legendCollapsed));
+    button.setAttribute("aria-label", (p.legendCollapsed ? "Expand" : "Collapse") + " indicator labels (" + n + ")");
+    button.title = p.legendCollapsed ? "Expand indicator labels" : "Collapse indicator labels";
+    button.querySelector("span").textContent = n + (n === 1 ? " indicator" : " indicators");
+    p.el.parentElement.classList.toggle("indicator-labels-hidden", Boolean(p.legendCollapsed));
+    p.chart.setStyles({indicator:{tooltip:{showRule:p.legendCollapsed ? "none" : "always"}}});
+    if (!p.legendCollapsed) positionIndicatorControls(id);
+  }
+
   function positionIndicatorControls(id) {
     const p = state.panes[id];
     if (!p) return;
@@ -1067,6 +1090,14 @@
     el.className = "pane-status" + (cls ? " " + cls : "");
   }
 
+  function setPriceContext(id,quote,placeholder="Awaiting chart data"){
+    const box=$("#price-context-"+id);
+    if(!box)return;
+    box.firstElementChild.textContent=quote?.price||"—";
+    box.lastElementChild.textContent=quote?[quote.label,quote.source,quote.date].join(" · "):placeholder;
+    box.title=quote?.detail||placeholder;
+  }
+
   function updatePaneHead(id) {
     const p = state.panes[id];
     $("#sym" + id).textContent = p.sym || "—";
@@ -1146,6 +1177,7 @@
     // badge du bouton : nombre d'indicateurs actifs sur ce panneau
     p.dd.badge.textContent = p.indicators.size;
     p.dd.badge.classList.toggle("hidden", p.indicators.size === 0);
+    updateIndicatorLegend(id);
     saveLayoutSoon();
   }
 
@@ -1427,6 +1459,7 @@
   function copySymbolTo(id, src) {
     const p = state.panes[id];
     if (!p || !src || !src.sym) return;
+    if(p.sym!==src.sym||p.cls!==src.cls){p.chart.clearData();p.meta=null;p.fallback?.remove();p.fallback=null;}
     p.sym = src.sym; p.cls = src.cls; p.name = src.name; p.currency = src.currency;
     prepareFirstRange(id);
     updatePaneHead(id);
@@ -1713,6 +1746,7 @@
     const { sym, cls, interval } = p;
     const forex = TD.isForex(sym,cls), crypto = TD.isCrypto(sym,cls);
     p.loading = true;
+    setPriceContext(id,null,"Loading price…");
     setPaneStatus(id, "loading…");
     const feed = await chartFeed.request(p,sym,cls,interval,{
       retry:crypto||forex, onRetry:()=>setPaneStatus(id,"retry…")
@@ -1721,18 +1755,22 @@
     if (feed.kind === "unavailable") {
       p.loading=false;
       if (((!crypto && !forex) || sym.includes(":")) && stockWidget(p)) {
+        updateIndicatorLegend(id);
+        setPriceContext(id,null,"TradingView widget · price time unknown");
         setPaneStatus(id,"TradingView fallback · native drawings unavailable");
         return;
       }
       const message = sym.includes(":") ? "No chart history for this exact venue and interval." : forex ? "No reference rates for this market or interval."
         : "Market data unavailable. Check your connection and try Refresh.";
+      p.chart.clearData();p.meta=null;
+      setPriceContext(id,null,"Price unavailable · source and time unknown");
       setPaneStatus(id,message,"err");
       msg(message,"err");
       return;
     }
 
     try {
-      p.fallback?.remove(); p.fallback = null;
+      if (p.fallback) {p.fallback.remove(); p.fallback = null; updateIndicatorLegend(id);}
       const { meta, bars } = feed.value;
       p.meta = meta;
       if (meta.currency) { p.currency=meta.currency; updatePaneHead(id); }
@@ -1746,14 +1784,14 @@
         p.pendingRangeAll = false;
         applyRangeZoom(id, days);
       }
-      const when = meta.referenceOnly && meta.asOf ? new Date(meta.asOf * 1000).toISOString().slice(0,10) : TD.tsFr(meta.asOf);
-      setPaneStatus(id, meta.source + (when ? " · "+when : ""));
+      setPriceContext(id,window.TradeItChartFeed.priceLine(meta,bars.at(-1),interval));
+      setPaneStatus(id,"Native chart");
       state.lastUpdate = Date.now();
       stamp();
       try { await loadDrawings(id); }
       catch { if (feed.current()) msg("The chart loaded, but its saved drawings could not be loaded.","warn"); }
     } catch {
-      if (feed.current()) setPaneStatus(id,"Could not display this chart","err");
+      if (feed.current()){setPriceContext(id,null,"Price unavailable");setPaneStatus(id,"Could not display this chart","err");}
     } finally {
       if (feed.current()) p.loading = false;
     }
@@ -1797,6 +1835,7 @@
   // ── persistance ───────────────────────────────────────────────
   let wlTimer = null, layoutTimer = null;
   const workspaceDrafts=new Set();
+  let watchReadError = false;
   function showWorkspaceState() {
     const status=$("#workspace-status");
     if (status) status.textContent=workspaceDrafts.size
@@ -1832,19 +1871,64 @@
     finally {b.disabled=false;}
   }
 
+  async function offerEarlierWatchlists(restore) {
+    const candidate = await TD.legacyWatchlistBackup().catch(()=>null);
+    if (!candidate) return;
+    const button=$("#workspace-recover"), confirmation=$("#workspace-recovery-confirm");
+    const apply=$("#workspace-recover-apply"), cancel=$("#workspace-recover-cancel");
+    const status=$("#workspace-export-result"), bad=candidate.recoveryReason==="primary-invalid";
+    const settings=$("#data-settings");
+    button.hidden=false;
+    const hide=()=>{confirmation.hidden=true;};
+    cancel.onclick=hide;
+    settings.addEventListener("close",hide);
+    button.onclick=()=>{
+      status.textContent="";
+      if (bad) {
+        const data=candidate.files["watchlist.json"];
+        const n=data.lists?.length||1;
+        $("#workspace-recovery-summary").textContent="Found "+n+" earlier local "+(n===1?"watchlist":"watchlists")+". Recovering will keep the unreadable copy on this device and reload the app.";
+        confirmation.hidden=false;
+        apply.focus();
+        return;
+      }
+      const {recoveryReason, ...portable}=candidate;
+      void restore.preview(portable,"Earlier on-device watchlists");
+    };
+    $("#workspace-restore").addEventListener("click",hide);
+    apply.onclick=async()=>{
+      apply.disabled=cancel.disabled=true;
+      try { await TD.recoverInvalidLegacyWatchlist(candidate); location.reload(); }
+      catch(e) { status.textContent=e.message||"Could not recover the earlier copy."; }
+      finally { apply.disabled=cancel.disabled=false; }
+    };
+    if (bad||candidate.recoveryReason==="legacy-newer") {
+      $("#wl-local-status").hidden=false;
+      if(!bad) $("#wl-local-message").textContent="An older TradeIt tab saved a more recent local copy. You can review it without replacing your current lists.";
+      const review=$("#wl-local-review");review.hidden=false;
+      review.onclick=()=>{
+        $("#btn-data-settings").click();
+        button.click();
+        button.scrollIntoView({block:"center"});
+      };
+    }
+  }
+
   function saveWatchlistSoon() {
     if (wlTimer) clearTimeout(wlTimer);
     wlTimer = setTimeout(saveWatchlistNow, 600);
   }
   const watchCollection=()=>({lists:state.watchlists,listNames:state.watchNames,grouping:state.watchMeta,active:state.wlActive});
   async function persistWatchCollection(data) {
+    if (watchReadError) throw Error("TradeIt could not read the saved watchlists. Nothing was overwritten.");
     const content=JSON.stringify({symbols:data.lists[0],...data,updated:new Date().toISOString()});
-    await saveWorkspace("watchlist.json",content);
+    return saveWorkspace("watchlist.json",content);
   }
   function saveWatchlistNow() {
     return persistWatchCollection(watchCollection()).catch(()=>null);
   }
   function mountWatchCollection(data){
+    clearWatchUndo();
     state.watchlists=data.lists;state.watchNames=data.listNames;state.watchMeta=data.grouping;
     state.wlActive=data.active;state.watchlist=data.lists[data.active];
     state.foldedGroups=data.lists.map(()=>new Set());
@@ -2381,6 +2465,7 @@
     $("#wl-filter-status").textContent=wlFlagFilter ? counts[wlFlagFilter]+" symbols with "+wlFlagFilter+" flags" : "";
   }
   function renderWatchlist(revealActive) {
+    if (watchReadError) return;
     if (wlDrag && wlDrag.list === state.watchlist && wlDrag.sort === state.sideSort) {
       wlDrag.deferred = true;
       wlDrag.reveal ||= revealActive;
@@ -2528,13 +2613,40 @@
     return state.watchMeta[idx] || (state.watchMeta[idx]=watchModel().normalize(null,state.watchlists[idx]));
   }
   function storeTickers(idx,arr){state.watchlists[idx]=arr;if(idx===state.wlActive)state.watchlist=arr;}
-  function watchCommit(priceUpdate=false){renderWatchlist();void saveWatchlistNow();if(priceUpdate)refreshQuotes();}
+  let undoGeneration=0,undoToast=null,undoTimer=0;
+  function clearWatchUndo(){undoGeneration++;clearTimeout(undoTimer);undoToast?.remove();undoToast=null;}
+  const undoView=()=>JSON.stringify([watchCollection(),state.sideSort,state.foldedGroups.map(f=>[...f])]);
+  function captureWatchUndo(label){return {label,idx:state.wlActive,collection:JSON.parse(JSON.stringify(watchCollection())),sort:{...state.sideSort},fold:[...state.foldedGroups[state.wlActive]]};}
+  function watchCommit(priceUpdate=false,undo=null){
+    clearWatchUndo();const ticket=undoGeneration,signature=undo&&undoView();renderWatchlist();const saved=saveWatchlistNow();if(priceUpdate)refreshQuotes();
+    if(!undo)return;
+    void saved.then(result=>{
+      const valid=()=>ticket===undoGeneration&&signature===undoView();if(!result?.ok||!valid())return;
+      const bar=document.createElement('aside');bar.className='wl-undo-toast';bar.setAttribute('aria-label','Watchlist change');
+      const text=document.createElement('span');text.setAttribute('role','status');const button=document.createElement('button');button.type='button';button.textContent='Undo';button.setAttribute('aria-label','Undo: '+undo.label);
+      bar.append(text,button);document.body.append(bar);undoToast=bar;text.textContent=undo.label;
+      const expire=()=>{clearTimeout(undoTimer);undoTimer=setTimeout(clearWatchUndo,10000);};
+      bar.onpointerenter=bar.onfocusin=()=>clearTimeout(undoTimer);bar.onpointerleave=bar.onfocusout=expire;expire();
+      button.onclick=async()=>{
+        if(!valid()){clearWatchUndo();msg('Watchlist changed; undo was not applied.','warn');return;}
+        button.disabled=true;clearTimeout(undoTimer);
+        try{const data=undo.collection,content=JSON.stringify({symbols:data.lists[0],...data,updated:new Date().toISOString()});
+          await TD.postSave('watchlist.json',content,{revision:result.revision,valid});
+          if(!valid())return;
+          const i=undo.idx;storeTickers(i,data.lists[i]);state.watchMeta[i]=data.grouping[i];state.foldedGroups[i]=new Set(undo.fold);
+          state.sideSort=undo.sort;try{localStorage.setItem('tradeit.sideSort',JSON.stringify(undo.sort));}catch{}
+          invalidateWatchQuotes();renderWatchlist();queueVisibleQuotes();msg('Watchlist change undone.');$('#wl-switch')?.focus({preventScroll:true});
+        }catch(err){msg(err?.code==='WORKSPACE_CONFLICT'?'Watchlist changed; undo was not applied.':'Could not save undo. The change was not reverted.','warn');}
+        finally{if(ticket===undoGeneration)clearWatchUndo();}
+      };
+    });
+  }
   function removeWatchTicker(idx,symbol){
     if(!state.watchlists[idx].some(w=>w.id===symbol))return;
+    const undo=captureWatchUndo(symbol+" removed");
     storeTickers(idx,state.watchlists[idx].filter(w=>w.id!==symbol));
     state.watchMeta[idx]=watchModel().forget(watchMeta(idx),symbol);
-    watchCommit();
-    msg(symbol+" removed from "+state.watchNames[idx]+".");
+    watchCommit(false,undo);
   }
   function useManualOrder(){
     state.sideSort={key:"manual",dir:1};
@@ -2549,19 +2661,19 @@
     const meta=watchMeta(idx);
     const arr = watchModel().moveTicker(before, meta, id, delta, wlFlagFilter);
     if (arr.every((w,i) => w === before[i])) return;
-    useManualOrder();
+    const undo=captureWatchUndo(id+" moved");useManualOrder();
     storeTickers(idx, arr);
-    watchCommit();
+    watchCommit(false,undo);
     [...document.querySelectorAll("#wl-list .wl-row")].find(row=>row.dataset.id===id)?.focus({preventScroll:true});
   }
   function reorderWatchlist(srcId, dstId, after, before) {
     const idx = state.wlActive, meta = watchMeta(idx);
     const next = watchModel().placeTicker(before, meta, srcId, dstId, after);
     if (!next) { renderWatchlist(); return; }
-    useManualOrder();
+    const undo=captureWatchUndo(srcId+" moved");useManualOrder();
     state.watchMeta[idx] = next.meta;
     storeTickers(idx, next.tickers);
-    watchCommit();
+    watchCommit(false,undo);
   }
   function watchTradeUrl(w) {
     const url = new URL("https://www.tradingview.com/chart/");
@@ -2644,9 +2756,10 @@
       e.preventDefault();
       if (state.wlActive===idx && state.watchlist.some(w=>w.id===id)) {
         const target=select.value, current=watchMeta(idx);
+        if((current.byTicker[id]||"")===target){prompt.close();return;}const undo=captureWatchUndo(id+" moved");
         state.watchMeta[idx]=watchModel().assign(current,id,target);
         state.foldedGroups[idx].delete(target);
-        watchCommit();queueVisibleQuotes();
+        watchCommit(false,undo);queueVisibleQuotes();
       }
       prompt.close();
     };
@@ -2658,9 +2771,9 @@
     prompt.querySelector("form").onsubmit=e=>{
       e.preventDefault();
       if (state.wlActive===idx) {
-        state.watchMeta[idx]=watchModel().remove(watchMeta(idx),id);
+        const undo=captureWatchUndo("Section “"+name+"” removed");state.watchMeta[idx]=watchModel().remove(watchMeta(idx),id);
         state.foldedGroups[idx].delete(id);
-        watchCommit();
+        watchCommit(false,undo);
       }
       prompt.close();
     };
@@ -2672,7 +2785,7 @@
     const name=sections[at].name;
     const m=openWatchActionMenu(anchor,name,()=>state.wlActive===idx&&watchMeta(idx).sections.some(g=>g.id===id));
     if (!m) return;
-    const move=delta=>{state.watchMeta[idx]=watchModel().moveSection(watchMeta(idx),id,delta);watchCommit();};
+    const move=delta=>{const undo=captureWatchUndo("Section “"+name+"” moved");state.watchMeta[idx]=watchModel().moveSection(watchMeta(idx),id,delta);watchCommit(false,undo);};
     m.action("Rename section","✎",()=>openWatchSection({rename:id}));
     m.action("Move section up","↑",()=>move(-1),{disabled:at===0});
     m.action("Move section down","↓",()=>move(1),{disabled:at===sections.length-1});
@@ -2851,7 +2964,7 @@
   }
   function setWatchlist(idx) {
     if (!Number.isInteger(idx)||idx<0||idx>=state.watchlists.length) return;
-    dismissWatchRename();
+    clearWatchUndo();dismissWatchRename();
     wlFlagFilter="";
     state.wlActive=idx;state.watchlist=state.watchlists[idx];
     invalidateWatchQuotes();
@@ -3116,15 +3229,30 @@
     initAuto();
     initGlobal();
     $("#workspace-export").addEventListener("click",exportWorkspace);
+    const workspaceRestore = window.TradeItWorkspaceRestore.bind({backup:()=>TD.exportWorkspace(), apply:c=>TD.applyWorkspaceRestore(c), current:watchCollection, done:()=>location.reload()});
     window.TradeItWatchlistAlerts?.start({
       loadQuotes:(stocks,crypto)=>TD.loadQuotes(stocks,crypto),
       classify:id=>TD.isForex(id)?"forex":TD.isCrypto(id)?"crypto":"stock"
     });
     window.TradeItFloatingPanels?.mount(scheduleGeometry);
 
-    // watchlist + layout (lecture via le serveur statique 8005)
-    const savedWatchlists=await TD.getSave("watchlist.json").catch(()=>null);
-    mountWatchCollection(window.TradeItWatchlistStore.restore(savedWatchlists,DEFAULT_WATCHLIST,watchModel()));
+    // A fresh device and an unreadable local record are different states.
+    try {
+      const saved = await TD.getSave("watchlist.json");
+      if (saved !== null && !Array.isArray(saved?.symbols) &&
+          !(Array.isArray(saved?.lists) && saved.lists.every(Array.isArray))) {
+        throw Error("Unrecognized watchlist format");
+      }
+      mountWatchCollection(window.TradeItWatchlistStore.restore(saved,DEFAULT_WATCHLIST,watchModel()));
+    } catch {
+      watchReadError = true;
+      $("#wl-local-status").hidden = false;
+      $("#wl-local-message").textContent = "TradeIt couldn’t read the watchlists saved on this device. It hasn’t replaced them.";
+      $("#wl-local-reload").hidden = false;
+      $("#wl-local-reload").onclick = () => location.reload();
+      for (const key of ["wl-switch","wl-rename","wl-add","wl-add-section","wl-import","wl-delete"]) $("#"+key).disabled = true;
+    }
+    void offerEarlierWatchlists(workspaceRestore);
     // mode de tri (y compris l'ordre manuel) mémorisé entre les sessions
     try {
       const ss = JSON.parse(localStorage.getItem("tradeit.sideSort") || "null");

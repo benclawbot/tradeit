@@ -81,3 +81,14 @@
   .wl-inline-name input,.wl-inline-name button{min-height:42px;font-size:16px}
   #wl-list .wl-section-actions{flex-basis:40px;width:40px}
 }
+
+.wl-undo-toast{position:fixed;z-index:12000;bottom:calc(1rem + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);max-width:min(32rem,90vw);display:flex;align-items:center;gap:1rem;padding:.35rem .45rem .35rem .9rem;background:#162738;color:#fff;border:1px solid #6593ad;border-radius:.7rem;box-shadow:0 .3rem 1rem #0006;font:500 .92rem/1.35 system-ui}
+.wl-undo-toast button{min-height:44px;min-width:56px;padding:.4rem .75rem;border:0;border-radius:.4rem;background:#bbf2e1;color:#092a25;font-weight:700;cursor:pointer}
+.wl-undo-toast button:focus-visible{outline:3px solid white;outline-offset:2px}
+@media(max-width:780px){.wl-undo-toast{bottom:calc(4.5rem + env(safe-area-inset-bottom,0px));width:max-content}}
+
+.wl-local-status { padding: 10px 12px; font-size: .875rem; color: var(--text); }
+.wl-local-status[hidden] { display: none; }
+.wl-local-status p { margin: 0 0 6px; }
+.wl-local-status button { min-height: 36px; padding-inline: 9px; }
+.side button:disabled, .side select:disabled { cursor: not-allowed; opacity: .55; }
