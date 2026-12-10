@@ -516,6 +516,22 @@ window.TDRAW = (() => {
     { id: "volumeProfile",          icon: "volume",   label: "Profil de volume (2 clics)" }
   ];
 
+  // Placement counts follow KLineCharts' totalStep = number of anchors + 1.
+  const GUIDE = {
+    segment:["Trend segment","Connect two points; stop at each end.",2],
+    straightLine:["Trend line","Extend a slope in both directions.",2],
+    verticalStraightLine:["Vertical line","Mark a date or time.",1],
+    horizontalStraightLine:["Horizontal line","Mark a price across the chart.",1],
+    rayLine:["Ray","Extend a line past its second point.",2],
+    priceRange:["Price change","Measure the price and percentage change.",2],
+    priceLine:["Price ray","Mark a price from one point to the right.",1],
+    rect:["Rectangle","Mark a zone using opposite corners.",2],
+    parallelStraightLine:["Parallel lines","Set a slope, then place a parallel line.",3],
+    priceChannelLine:["Price channel","Set a channel with a dashed midpoint.",3],
+    fibonacciLine:["Fibonacci retracement","Show retracement levels between two prices.",2],
+    volumeProfile:["Volume profile","Estimate volume by price over a span.",2]
+  };
+
   // Palette courte : 4 couleurs « points » (clic = ouvrir le sélecteur
   // maison sur ce point) + code hex.
   const COLORS = ["#2962ff", "#089981", "#f23645", "#ff9800"];
@@ -670,8 +686,7 @@ window.TDRAW = (() => {
     return (p && p.chart) ? p : null;
   }
   function toolLabel(id) {
-    const t = TOOLS.find(t => t.id === id);
-    return t ? t.label : id;
+    return GUIDE[id]?.[0] || id;
   }
   function findInst(paneId, id) {
     const p = pane(paneId);
@@ -815,49 +830,18 @@ window.TDRAW = (() => {
     handle.addEventListener("pointercancel", end);
   }
 
-  // Une seule règle, sans palier ni garde-fou : on prend le PLUS PETIT
-  // nombre de colonnes qui fait tenir les 12 outils dans la hauteur dispo.
-  // Le panneau suit exactement : 25 px par icône, 3 px d'écart, 3 px de
-  // marge interne et 2 px de bordure. Aucune borne haute (jusqu'à 12 si
-  // la fenêtre est très basse).
-  const ICO = 25, GAP = 3, PAD = 3;
-  // +24 px dès 2 colonnes : en-tête aligné sur BOOKMARKS (33 px de haut,
-  // 10 px de padding horizontal) + titre 11 px et chevron.
-  const panelWidth = cols => cols * ICO + (cols - 1) * GAP + 2 * PAD + 2
-    // 1 colonne : +2 px de chaque côté pour aérer les icônes ; dès 2 colonnes,
-    // les +24 px servent au titre TOOLS et au chevron.
-    + (cols >= 2 ? 24 : 4);
-  function updateToolsLayout(keepWidth) {
-    const body = document.querySelector("#tm-body");
-    const grid = body && body.querySelector(".tm-grid");
-    if (!body || !grid) return;
+  // A named guide needs a readable column. Remember manual desktop widths;
+  // phone sheets use their own fluid CSS width.
+  const panelWidth = () => 216;
+  function updateToolsLayout() {
     const menu = document.querySelector("#toolsmenu");
-    const available = body.clientHeight;
-    // Hauteur « naturelle » du panneau (scrollHeight est plafonné à
-    // clientHeight quand le contenu tient : max-height:1px le révèle).
-    body.style.maxHeight = "1px";
-    const other = body.scrollHeight - grid.getBoundingClientRect().height + 24;
-    body.style.maxHeight = "";
-    let cols = TOOLS.length;   // défaut si même 12 colonnes ne suffisent pas
-    for (let n = 1; n <= TOOLS.length; n++) {
-      const rows = Math.ceil(TOOLS.length / n);
-      if (other + rows * ICO + (rows - 1) * GAP <= available + 1) {
-        cols = n;
-        break;
-      }
+    if (!menu) return;
+    menu.classList.add("wide", "drawing-guide");
+    if (!menu.style.getPropertyValue("--tools-w")) {
+      let w = 270;
+      try { const saved=Number(localStorage.getItem("tradeit.toolsWidth")); if(saved>=216) w=saved; } catch (_) {}
+      menu.style.setProperty("--tools-w", Math.min(w, Math.max(216,window.innerWidth-24))+"px");
     }
-    if (menu) menu.classList.add("compact");
-    const fit = Math.floor((body.clientWidth - 2 * PAD + GAP) / (ICO + GAP));
-    if (keepWidth) {
-      // Glisser manuel : la largeur choisie fait foi, on remplit les colonnes
-      // qu'elle peut accueillir (élargir = plus de colonnes, rétrécir = moins).
-      cols = Math.max(1, Math.min(TOOLS.length, fit));
-    } else {
-      // Resize de la fenêtre / init : la hauteur fait foi et la largeur suit.
-      if (menu) menu.style.setProperty("--tools-w", panelWidth(cols) + "px");
-    }
-    grid.style.setProperty("--tool-cols", cols);
-    if (menu) menu.classList.toggle("wide", cols >= 2);
   }
   let layoutHookAdded = false;
   // La hauteur du panneau peut changer sans événement resize (barre d'état,
@@ -913,8 +897,12 @@ window.TDRAW = (() => {
     TOOLS.forEach(t => {
       const b = document.createElement("button");
       b.className = "tm-ico";
-      b.title = t.label;
-      b.innerHTML = ICONS[t.icon] || "";
+      const [name,detail,taps]=GUIDE[t.id], count=taps===1?"1 tap":taps+" taps";
+      b.type="button"; b.title=name+" · "+count+". "+detail;
+      const mark=document.createElement("span"),copy=document.createElement("span"),head=document.createElement("span"),title=document.createElement("strong"),badge=document.createElement("small"),hint=document.createElement("span");
+      mark.className="dg-mark"; mark.setAttribute("aria-hidden","true"); mark.innerHTML=ICONS[t.icon]||"";
+      copy.className="dg-copy"; head.className="dg-heading"; title.textContent=name; badge.textContent=count; hint.className="dg-detail"; hint.textContent=detail;
+      head.append(title,badge); copy.append(head,hint); b.append(mark,copy);
       b.addEventListener("click", () => activate(focusPane, t.id));
       grid.appendChild(b);
       menuRefs.toolBtns[t.id] = b;
@@ -1104,8 +1092,11 @@ window.TDRAW = (() => {
   function renderMenuState() {
     if (!menuRefs) return;
     const s = st(focusPane);
-    Object.keys(menuRefs.toolBtns).forEach(k =>
-      menuRefs.toolBtns[k].classList.toggle("on", k === s.activeTool));
+    Object.entries(menuRefs.toolBtns).forEach(([key,button])=>{
+      const selected=key===s.activeTool;
+      button.classList.toggle("on",selected);
+      button.setAttribute("aria-pressed",String(selected));
+    });
     if (s.selId) {
       const inst = findInst(focusPane, s.selId);
       menuRefs.selChip.textContent = toolLabel(inst ? inst.name : "dessin");

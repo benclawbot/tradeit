@@ -6,9 +6,20 @@
 
 A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a symbol, mark up its chart, and keep it in a watchlist you organize yourself. No sign-in or brokerage account required. TradeIt is for analysis; it does not place orders.
 
+## Screenshots
+
+**Desktop:** two charts, the drawing guide, and a grouped watchlist.
+
+![TradeIt desktop with BTC candles, EUR/CHF reference rates, and the drawing tools](docs/screenshots/desktop-workspace.jpg)
+
+**Mobile:** the chart and the expanded Draw guide.
+
+<img src="docs/screenshots/mobile-chart.jpg" width="298" alt="TradeIt mobile chart with the navigation tabs">
+<img src="docs/screenshots/mobile-drawing-guide.jpg" width="298" alt="TradeIt mobile Draw panel with left-aligned tool labels and tap counts">
+
 ## Start charting
 
-Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. Selecting a drawing tool dismisses the drawer so your next tap places a point. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
+Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. Each drawing tool shows what it does and how many taps it needs. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
 
 | Market | What the chart shows |
 | --- | --- |

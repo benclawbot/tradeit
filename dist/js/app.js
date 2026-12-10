@@ -2353,7 +2353,13 @@
     // dans la zone visible sans forcer le défilement à chaque cotation.
     if (revealActive) {
       const active = ul.querySelector(".wl-row.active");
-      if (active) active.scrollIntoView({ block: "nearest" });
+      // Scroll the watchlist only. scrollIntoView can also scroll the clipped
+      // phone workspace and put the fixed drawer above the wrong footer.
+      if(active&&ul.clientHeight&&ul.scrollHeight>ul.clientHeight){
+        const line=active.getBoundingClientRect(),list=ul.getBoundingClientRect();
+        if(line.top<list.top)ul.scrollTop+=line.top-list.top;
+        else if(line.bottom>list.bottom)ul.scrollTop+=line.bottom-list.bottom;
+      }
     }
   }
 
