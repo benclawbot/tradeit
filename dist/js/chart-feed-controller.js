@@ -30,13 +30,17 @@
   }
   // Historical candles carry period-start timestamps, not trade ticks. Never infer
   // an exchange's real-time entitlement, closure or delay from network fetch time.
-  function priceLine(meta={},bar={},interval="1d"){
+  function priceLine(meta={},bar={},interval="1d",market=""){
     const source=String(meta.source||"").trim().replace(/\s*· reference rate$/i,"")||"Source unknown";
     const dt=Number(meta.asOf),stamp=Number.isFinite(dt)&&dt>0&&dt<1e11?new Date(dt*1000).toISOString():null;
     const date=stamp?(meta.referenceOnly?stamp.slice(0,10):stamp.slice(0,10)+" "+stamp.slice(11,16)+" UTC"):"time unknown";
     const unit=({ "1d":"Daily","1w":"Weekly","1wk":"Weekly","1M":"Monthly","1mo":"Monthly" })[interval]||interval;
     const label=meta.referenceOnly?"Reference rate":unit+" candle";
-    const price=typeof bar.close==="number"&&Number.isFinite(bar.close)?new Intl.NumberFormat(undefined,{maximumFractionDigits:8,maximumSignificantDigits:9}).format(bar.close):"—";
+    const magnitude=Math.abs(bar.close);
+    const ordinary=market==="stock"||market==="etf"||market==="index";
+    const decimals=meta.referenceOnly||market==="forex" ? 5 : ordinary&&magnitude>=1 ? 2 : magnitude>=100 ? 2 : magnitude>=1 ? 4 : 8;
+    const price=typeof bar.close==="number"&&Number.isFinite(bar.close)
+      ? new Intl.NumberFormat(undefined,{minimumFractionDigits:ordinary&&magnitude>=1?2:0,maximumFractionDigits:decimals}).format(bar.close):"—";
     return {price:price+(price!=="—"&&meta.currency?" "+meta.currency:""),label,source,date,
       detail:meta.referenceOnly?"Provider observation date; not a tradable live quote.":"Latest candle close value. Time is the provider’s bar start, not the last trade; the open candle may still change."};
   }

@@ -14,7 +14,7 @@ A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a sym
 
 **Mobile:** the chart and the expanded Draw guide.
 
-<img src="docs/screenshots/mobile-chart.jpg" width="298" alt="TradeIt mobile chart with the navigation tabs">
+<img src="docs/screenshots/mobile-chart-polished.jpg" width="298" alt="TradeIt mobile chart with the navigation tabs">
 <img src="docs/screenshots/mobile-drawing-guide.jpg" width="298" alt="TradeIt mobile Draw panel with left-aligned tool labels and tap counts">
 
 **Research and portfolio** (synthetic demo data):

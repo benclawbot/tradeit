@@ -377,6 +377,7 @@
     window.TradeItPinch?.attach({chart:p.chart,el});
     window.TradeItChartAutoAxis?.install(p.chart);
     applyPriceGap(id);
+    p.chart.setStyles(document.documentElement.classList.contains("theme-light") ? CHART_THEME_LIGHT : CHART_THEME_DARK);
     // Légendes : les icônes occupent la gauche (12-45 px), le texte démarre à
     // 54 px via offsetLeft (appliqué une seule fois) plutôt que via marginLeft
     // (appliqué à chaque valeur) — sinon les valeurs étaient très espacées.
@@ -1787,7 +1788,7 @@
         p.pendingRangeAll = false;
         applyRangeZoom(id, days);
       }
-      setPriceContext(id,window.TradeItChartFeed.priceLine(meta,bars.at(-1),interval));
+      setPriceContext(id,window.TradeItChartFeed.priceLine(meta,bars.at(-1),interval,cls));
       setPaneStatus(id,"Native chart");
       state.lastUpdate = Date.now();
       stamp();
@@ -1982,7 +1983,7 @@
 
   // ── thème clair/sombre des charts (les couleurs DOM sont dans styles.css)
   const CHART_THEME_DARK = {
-    grid: { horizontal: { color: "#363c4a" }, vertical: { color: "#363c4a" } },
+    grid: { horizontal: { color: "#263348" }, vertical: { color: "#1d2a3d" } },
     candle: {
       priceMark: { high: { color: "#929aa5" }, low: { color: "#929aa5" } },
       tooltip: {
@@ -1991,16 +1992,16 @@
       }
     },
     indicator: { tooltip: { text: { color: "#929aa5" } } },
-    xAxis: { axisLine: { color: "#333333" }, tickText: { color: "#929aa5" }, tickLine: { color: "#333333" } },
-    yAxis: { axisLine: { color: "#333333" }, tickText: { color: "#929aa5" }, tickLine: { color: "#333333" } },
-    separator: { color: "#333333" },
+    xAxis: { axisLine: { color: "#2b3950" }, tickText: { color: "#929aa5" }, tickLine: { color: "#2b3950" } },
+    yAxis: { axisLine: { color: "#2b3950" }, tickText: { color: "#929aa5" }, tickLine: { color: "#2b3950" } },
+    separator: { color: "#2b3950" },
     crosshair: {
       horizontal: { line: { color: "#929aa5" }, text: { borderColor: "#373a40", backgroundColor: "#373a40", color: "#d1d4dc" } },
       vertical: { line: { color: "#929aa5" }, text: { borderColor: "#373a40", backgroundColor: "#373a40", color: "#d1d4dc" } }
     }
   };
   const CHART_THEME_LIGHT = {
-    grid: { horizontal: { color: "#b9c0ca" }, vertical: { color: "#b9c0ca" } },
+    grid: { horizontal: { color: "#d0d9e6" }, vertical: { color: "#dae2ed" } },
     candle: {
       priceMark: { high: { color: "#5f6774" }, low: { color: "#5f6774" } },
       tooltip: {
