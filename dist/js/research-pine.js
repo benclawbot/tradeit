@@ -51,16 +51,17 @@ function mount(host,hooks){
    li.append(loadBtn,remove);saved.append(li);
   }
  }
- install.onclick=()=>{
+ install.onclick=async()=>{
+  if(install.disabled)return;install.disabled=true;
   try{
    const candidate=validate(editor.value),items=read();
    const duplicate=items.find(x=>x.source===candidate.source);
-   if(duplicate){hooks.addIndicator(register(duplicate));hooks.closeHub();return;}
+   if(duplicate){await hooks.addIndicator(register(duplicate));hooks.closeHub();return;}
    if(items.length>=MAX)throw Error('Remove a saved indicator before adding another (limit '+MAX+').');
    const id='local_'+[...root.crypto.getRandomValues(new Uint8Array(8))].map(v=>v.toString(16).padStart(2,'0')).join('');
    const item={id,...candidate};const config=register(item);
-   save([...items,item]);hooks.addIndicator(config);render();hooks.closeHub();hooks.announce(candidate.name+' added to the chart.');
-  }catch(e){feedback.textContent=e.message||'Could not add the indicator.';}
+   save([...items,item]);await hooks.addIndicator(config);render();hooks.closeHub();hooks.announce(candidate.name+' added to the chart.');
+  }catch(e){feedback.textContent=e.message||'Could not add the indicator.';}finally{install.disabled=false;}
  };
  port.onclick=()=>{editor.value=example;editor.focus();};
  host.append(explanation,label,editor,install,port,feedback,newEl('h3','On this device'),saved);render();

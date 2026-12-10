@@ -88,10 +88,12 @@ test('a healthy native stock feed works without a key and workspace export stays
 test('indicator summary can collapse per pane without removing plots, and stays collapsed',async({page,site})=>{
   await page.addInitScript(()=>{
     if(!localStorage.getItem('tradeit.workspace.v1:layout.json'))
-      localStorage.setItem('tradeit.workspace.v1:layout.json',JSON.stringify({panes:[{sym:'AAPL',cls:'stock',interval:'1d',indicators:['VOL']}]}));
+      localStorage.setItem('tradeit.workspace.v1:layout.json',JSON.stringify({panes:[{sym:'BTCUSDT',cls:'crypto',interval:'1d',indicators:['VOL']}]}));
   });
   await page.goto(site.url);
+  await expect(page.locator('#stA')).toHaveText('Native chart');
   const toggle=page.locator('#legend-A button');
+  await expect(toggle).toBeVisible();
   await expect(toggle).toHaveText('1 indicator');
   await expect(page.locator('#paneA .ind-legend-close')).toBeVisible();
   await toggle.click();

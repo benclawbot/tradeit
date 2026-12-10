@@ -1,5 +1,13 @@
 const {test:base,expect}=require('playwright/test');
-const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');const site=await originFixture();try{await use(site)}finally{await site.close()}}});
+async function publicResearchFixture(u){
+   if(u.pathname.endsWith('/issuer'))return Response.json({cik:'0000000042'});
+   if(u.pathname.endsWith('/financials')){
+     if(u.searchParams.get('statement')==='cash')return Response.json({error:'Public source rate limit'},{status:429});
+     return Response.json({issuer:'QA issuer',kind:'income',period:'annual',rows:[{end:'2024-12-31',unit:'USD',filed:'2025-02-01',values:{revenue:{value:24000,filed:'2025-02-01'}}},{end:'2023-12-31',unit:'USD',filed:'2024-02-01',values:{revenue:{value:16000,filed:'2024-02-01'}}}]});
+   }
+   return Response.json({rows:[{title:'Real-source fixture',date:'2025-02-12',url:'https://www.federalreserve.gov/newsevents/a.htm'},{title:'Untrusted URL',date:'2025-02-12',url:'javascript:alert(1)'}]});
+}
+const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');const site=await originFixture({publicResearchFixture});try{await use(site)}finally{await site.close()}}});
 async function open(page){
  const more=page.locator('#mob-more');
  if(await more.isVisible())await more.click();
@@ -9,15 +17,6 @@ async function open(page){
  return dlg;
 }
 test('Company research stays opt-in, switches statement and news, shows failures without inventing data',async({page,site})=>{
- await page.route('**/public-research/**',async r=>{
-   const u=new URL(r.request().url());
-   if(u.pathname.endsWith('/issuer'))return r.fulfill({json:{cik:'0000000042'}});
-   if(u.pathname.endsWith('/financials')){
-     if(u.searchParams.get('statement')==='cash')return r.fulfill({status:429,json:{error:'Public source rate limit'}});
-     return r.fulfill({json:{issuer:'QA issuer',kind:'income',period:'annual',rows:[{end:'2024-12-31',unit:'USD',filed:'2025-02-01',values:{revenue:{value:24000,filed:'2025-02-01'}}},{end:'2023-12-31',unit:'USD',filed:'2024-02-01',values:{revenue:{value:16000,filed:'2024-02-01'}}}]}});
-   }
-   return r.fulfill({json:{rows:[{title:'Real-source fixture',date:'2025-02-12',url:'https://www.federalreserve.gov/newsevents/a.htm'},{title:'Untrusted URL',date:'2025-02-12',url:'javascript:alert(1)'}]}});
- });
  const requested=[];page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/public-research/'))requested.push(r.url())});
  await page.goto(site.url);const dlg=await open(page);
  await expect(dlg.getByRole('button',{name:'Load public data'})).toBeVisible();expect(requested).toEqual([]);

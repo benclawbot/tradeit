@@ -3240,10 +3240,12 @@
         if(layoutTimer){clearTimeout(layoutTimer);layoutTimer=null;}
         await saveWorkspace("layout.json",JSON.stringify(layout));location.reload();
       },
-      addIndicator:cfg=>{
+      addIndicator:async cfg=>{
         const id=focusedResearchId();
         if(!INDICATORS.some(x=>x.name===cfg.name)){INDICATORS.push(cfg);TD.rebuildIndicatorMenus();}
         if(!state.panes[id].indicators.has(cfg.name))toggleIndicator(id,cfg);
+        if(layoutTimer){clearTimeout(layoutTimer);layoutTimer=null;}
+        await saveLayoutNow();
       },
       removeIndicator:name=>{
         const index=INDICATORS.findIndex(x=>x.name===name&&x.name.startsWith("PINE_local_"));
