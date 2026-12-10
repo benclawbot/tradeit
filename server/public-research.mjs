@@ -15,13 +15,19 @@ async function get(url,max,env,fetcher,now){
    const got=await env.MARKET_BUDGET.prepare('INSERT INTO research_sec_gate(singleton,last_ms) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET last_ms=excluded.last_ms WHERE research_sec_gate.last_ms <= excluded.last_ms-250 RETURNING last_ms').bind(t).first();
    if(!got)fail(429,'SEC access is busy. Try again in a moment.');secAt=t;
  }
- const res=await fetcher(url,{headers:{'User-Agent':AGENT,'Accept':url.endsWith('.json')?'application/json':'*/*'},signal:AbortSignal.timeout(15000),redirect:'error',credentials:'omit'});
- if(!res.ok)fail(res.status===429?429:503,'Public source is unavailable or rate-limited. Try later or use the official source link.');
- if(Number(res.headers.get('Content-Length'))>max)fail(413,'Source file exceeds the live reader limit. Use the local file option.');
- const reader=res.body?.getReader();if(!reader)fail(503,'Source returned no content.');const chunks=[];let n=0;
- while(true){const z=await reader.read();if(z.done)break;n+=z.value.length;if(n>max){await reader.cancel();fail(413,'Public data file exceeds the size limit. Use the local file option.')}chunks.push(z.value);}
- const buf=new Uint8Array(n);let i=0;for(const x of chunks){buf.set(x,i);i+=x.length}
- return new TextDecoder().decode(buf);
+ const controller=new AbortController(), deadline=setTimeout(()=>controller.abort(),12000);
+ try{
+   let res;
+   try{res=await fetcher(url,{headers:{'User-Agent':AGENT,'Accept':url.endsWith('.json')?'application/json':'*/*'},signal:controller.signal,redirect:'error',credentials:'omit'});}
+   catch(err){console.warn('[TradeIt public research] fetch unavailable',new URL(url).hostname,err?.name||'Error');fail(503,'The app host could not reach this free public source. Open its official link or use the local SEC file option.');}
+   if(!res.ok)fail(res.status===429?429:503,'Public source is unavailable or rate-limited. Try later or use the official source link.');
+   if(Number(res.headers.get('Content-Length'))>max)fail(413,'Source file exceeds the live reader limit. Use the local file option.');
+   const reader=res.body?.getReader();if(!reader)fail(503,'Source returned no content.');const chunks=[];let n=0;
+   try{while(true){const z=await reader.read();if(z.done)break;n+=z.value.length;if(n>max){await reader.cancel();fail(413,'Public data file exceeds the size limit. Use the local file option.')}chunks.push(z.value);}}
+   finally{reader.releaseLock();}
+   const buf=new Uint8Array(n);let i=0;for(const x of chunks){buf.set(x,i);i+=x.length}
+   return new TextDecoder().decode(buf);
+ }finally{clearTimeout(deadline);}
 }
 async function memo(key,ttl,fn,now){const a=cache.get(key),t=now();if(a&&a.exp>t)return a.v;if(flights.has(key))return flights.get(key);if(flights.size>=8)fail(429,'Research requests are busy; try again shortly.');const p=Promise.resolve().then(fn).then(v=>(set(key,v,now()+ttl),v));flights.set(key,p);try{return await p}finally{flights.delete(key)}}
 export async function publicResearch(req,env={},ctx={},fetcher=fetch,now=Date.now){
