@@ -19,6 +19,12 @@
 <link rel="stylesheet" href="css/drawing-guide.css?build=audit15">
 <link rel="stylesheet" href="css/watchlist-import-ui.css?build=audit15">
 <link rel="stylesheet" href="css/watchlist-actions.css?build=local18">
+<link rel="stylesheet" href="css/research-hub.css?build=research19">
+<link rel="stylesheet" href="css/research-tools.css?build=research19">
+<link rel="stylesheet" href="css/research-simulation.css?build=research19">
+<link rel="stylesheet" href="css/advanced-charts.css?build=research19">
+<link rel="stylesheet" href="css/public-research.css?build=research19">
+<link rel="stylesheet" href="css/portfolio.css?build=research19">
 </head>
 <body>
 
@@ -38,6 +44,8 @@
     <button id="btn-tools" class="tbtn" title="Drawing tools — collapse / expand panel">✎</button>
     <button id="btn-wl" class="tbtn" title="Bookmarks — collapse / expand panel">★</button>
     <button id="btn-data-settings" class="tbtn" type="button" aria-label="Data settings" title="Data settings">⚙</button>
+    <button type="button" id="btn-portfolio" class="tbtn research-trigger" aria-controls="portfolio-view" aria-pressed="false" disabled>Portfolio</button>
+    <button type="button" id="btn-research" class="tbtn research-trigger" aria-haspopup="dialog" disabled>Research</button>
     <button id="btn-refresh" class="tbtn" title="Refresh both charts">⟳</button>
     <label class="auto" title="Auto refresh every 15 minutes">
       <input type="checkbox" id="chk-auto"> auto 15 min
@@ -197,6 +205,14 @@
 </aside>
 </div>
 
+<section id="portfolio-view" class="portfolio-view" aria-labelledby="portfolio-title" hidden>
+  <header class="portfolio-heading">
+    <div><h1 id="portfolio-title">Portfolio</h1><p>Actual holdings and cash, recorded on this device.</p></div>
+    <button type="button" id="portfolio-close">Back to chart</button>
+  </header>
+  <div id="portfolio-body"></div>
+</section>
+
 <footer class="statusbar">
   <span id="msg"></span>
   <span class="spacer"></span>
@@ -204,7 +220,12 @@
 </footer>
 
 <button id="mob-scrim" type="button" aria-label="Close panel" tabindex="-1" hidden></button>
-<nav class="mobile-only mobile-nav" id="mob-nav" aria-label="Workspace navigation"><button type="button" data-dest="chart" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l4-5 4 2 6-8"/></svg><span>Chart</span></button><button type="button" data-dest="watch" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.5 2.9 1.1-6.2-4.5-4.4 6.2-.9z"/></svg><span>Watchlist</span></button><button type="button" data-dest="draw" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16-.7 4.7L8 20l12-12-4-4zM14.5 5.5l4 4"/></svg><span>Draw</span></button><button type="button" data-dest="settings" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></button></nav>
+<nav class="mobile-only mobile-nav" id="mob-nav" aria-label="Workspace navigation"><button type="button" data-dest="chart" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l4-5 4 2 6-8"/></svg><span>Chart</span></button><button type="button" data-dest="watch" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.5 2.9 1.1-6.2-4.5-4.4 6.2-.9z"/></svg><span>Watchlist</span></button><button type="button" data-dest="draw" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16-.7 4.7L8 20l12-12-4-4zM14.5 5.5l4 4"/></svg><span>Draw</span></button><button type="button" data-dest="portfolio" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4h8v3M3 12h18M10 12v2h4v-2"/></svg><span>Portfolio</span></button><button type="button" data-dest="settings" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></button></nav>
+
+<dialog class="research-dialog" id="research" aria-labelledby="research-title">
+  <header class="research-head"><button id="research-back" type="button" hidden>Back</button><div><h2 id="research-title">Research</h2><small id="research-symbol"></small></div><button id="research-close" type="button" aria-label="Close research">×</button></header>
+  <div class="research-content"><div id="research-home"></div><section id="research-tool" hidden></section></div>
+</dialog>
 
 <dialog class="settings-sheet" id="data-settings" aria-labelledby="data-settings-title">
   <div class="install-heading"><h2 id="data-settings-title">Data settings</h2><button id="data-close" type="button" aria-label="Close">×</button></div>
@@ -270,7 +291,7 @@
 <script src="js/data-settings.js?build=audit15"></script>
 <script src="js/pine/pine-parser.js?build=audit15"></script>
 <script src="js/pine/pine-engine.js?build=audit15"></script>
-<script src="js/pine/pine-loader.js?build=audit15"></script>
+<script src="js/pine/pine-loader.js?build=research19"></script>
 <script src="js/color-picker.js?build=audit15"></script>
 <script src="js/drawings.js?build=audit15"></script>
 <script src="js/chart-pinch.js?build=audit15"></script>
@@ -311,8 +332,17 @@
 <script src="js/chart-feed-controller.js?build=local18"></script>
 <script src="js/watchlist-quotes.js?build=audit15"></script>
 <script src="js/workspace-restore.js?build=local18"></script>
-<script src="js/app.js?build=local18"></script>
+<script src="js/research-tools.js?build=research19"></script>
+<script src="js/research-simulation.js?build=research19"></script>
+<script src="js/market-tools.js?build=research19"></script>
+<script src="js/advanced-charts.js?build=research19"></script>
+<script src="js/advanced-alerts.js?build=research19"></script>
+<script src="js/fundamentals.js?build=research19"></script>
+<script src="js/portfolio.js?build=research19"></script>
+<script src="js/research-hub.js?build=research19"></script>
+<script src="js/research-pine.js?build=research19"></script>
+<script src="js/app.js?build=research19"></script>
 <script src="js/symbol-info.js?build=audit15"></script>
-<script src="./js/mobile-nav.js?build=selection16"></script>
+<script src="./js/mobile-nav.js?build=research19"></script>
 </body>
 </html>

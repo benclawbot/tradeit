@@ -1,6 +1,8 @@
 import {handleMarket} from "./market.mjs";
 import {createRelayGuard} from "./relay-guard.mjs";
 const guardedMarket=createRelayGuard(handleMarket);
+import {publicResearch} from "./public-research.mjs";
+const guardedResearch=createRelayGuard(publicResearch,{perClient:20,total:180,maxFlights:6,deploymentUnits:480});
 import {assets} from "./assets.mjs";
 
 const media = {
@@ -12,7 +14,7 @@ const security = {
   "X-Content-Type-Options":"nosniff",
   "Referrer-Policy":"no-referrer",
   "X-Frame-Options":"SAMEORIGIN",
-  "Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://www.alphavantage.co https://data-api.binance.vision https://www.bitstamp.net https://api.exchange.coinbase.com https://scanner.tradingview.com https://api.frankfurter.dev; frame-src https://www.tradingview-widget.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
+  "Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://www.alphavantage.co https://data-api.binance.vision https://www.bitstamp.net https://api.exchange.coinbase.com https://scanner.tradingview.com https://api.frankfurter.dev wss://ws.kraken.com https://www.deribit.com; frame-src https://www.tradingview-widget.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
 };
 export default {
   async fetch(request, env, ctx) {
@@ -35,6 +37,10 @@ export default {
       } catch (_) {
         return Response.json({ok:false,error:"Market data is temporarily unavailable"}, {status:502});
       }
+    }
+    if (/^\/public-research\/(issuer|financials|filings|calendar|news)$/.test(pathname)) {
+      try {const result=await guardedResearch(request,env,ctx); if(result)return result;}
+      catch {return Response.json({error:"The public research source is temporarily unavailable."},{status:502,headers:{"Cache-Control":"no-store"}});}
     }
     return new Response("Not found", {status:404,headers:security});
   }

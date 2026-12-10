@@ -1745,7 +1745,9 @@
     if (!p.sym) return;
     const { sym, cls, interval } = p;
     const forex = TD.isForex(sym,cls), crypto = TD.isCrypto(sym,cls);
+    if(replayTarget?.pane===p)researchReplay(null);
     p.loading = true;
+    p.nativeResearchKey=null;
     setPriceContext(id,null,"Loading price…");
     setPaneStatus(id, "loading…");
     const feed = await chartFeed.request(p,sym,cls,interval,{
@@ -1775,6 +1777,7 @@
       p.meta = meta;
       if (meta.currency) { p.currency=meta.currency; updatePaneHead(id); }
       p.chart.applyNewData(bars);
+      p.nativeResearchKey=sym+"|"+interval;
       if (p.dtype) setChartType(id, p.dtype, true);
       p.chart.setOffsetRightDistance(futureMargin(p.chart));
       if (!document.getElementById("pane" + id).classList.contains("hidden")) scheduleGeometry();
@@ -3193,6 +3196,86 @@
     window.addEventListener("resize", scheduleGeometry);
   }
 
+  // A native read-only view for research; never substitute iframe data or expose credentials.
+  const focusedResearchId=()=>paneIds().includes(TDRAW.getFocus()) ? TDRAW.getFocus() : "A";
+  let replayTarget=null;
+  const researchChart=()=>{
+    const p=state.panes[focusedResearchId()];
+    if(!p)return null;
+    const ready=p.nativeResearchKey===p.sym+"|"+p.interval&&!p.loading&&!p.fallback;
+    const dataset=ready?(replayTarget?.pane===p?replayTarget.original:p.chart.getDataList()):[];
+    return {symbol:p.sym,class:p.cls,interval:p.interval,source:ready?p.meta?.source:null,
+      referenceOnly:ready&&Boolean(p.meta?.referenceOnly),currency:p.currency,
+      bars:(dataset||[]).map(b=>({timestamp:b.timestamp,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})),
+      trendlines:(ready?TDRAW.serialize(p.chart):[]).filter(x=>["segment","straightLine","rayLine"].includes(x.name)).map(x=>({name:x.name,points:x.points}))};
+  };
+  function researchReplay(bars) {
+    if (!bars) {
+      const target=replayTarget;replayTarget=null;
+      if(target&&target.pane.nativeResearchKey===target.series&&!target.pane.loading&&!target.pane.fallback)
+        target.pane.chart.applyNewData(target.original);
+      return;
+    }
+    const p=state.panes[focusedResearchId()], series=p?.sym+"|"+p?.interval;
+    if (!p||p.loading||p.fallback||p.nativeResearchKey!==series||!Array.isArray(bars))return;
+    if(!replayTarget)replayTarget={pane:p,series,original:p.chart.getDataList().slice()};
+    if(replayTarget.pane===p&&replayTarget.series===series)p.chart.applyNewData(bars);
+  }
+  function bindResearch(workspaceRestore) {
+    const hooks={
+      chart:researchChart,
+      applyReplay:researchReplay,
+      watchlist:()=>({name:state.watchNames[state.wlActive],symbols:state.watchlist.map(w=>({...w})),quotes:{...state.quotes}}),
+      candles:(sym,cls,interval)=>TD.loadCandles(sym,cls,interval),
+      backup:()=>TD.exportWorkspace(),
+      previewTransfer:(doc,label)=>{
+        $("#research").close();
+        $("#btn-data-settings").click();
+        return workspaceRestore.preview(doc,label);
+      },
+      announce:message=>msg(message),
+      openSymbol:(sym,name,cls)=>{if($("#research").open)$("#research").close();showValue(sym,name,cls);document.dispatchEvent(new CustomEvent("tradeit:chart-selected"));},
+      restoreLayout:async layout=>{
+        if(layoutTimer){clearTimeout(layoutTimer);layoutTimer=null;}
+        await saveWorkspace("layout.json",JSON.stringify(layout));location.reload();
+      },
+      addIndicator:cfg=>{
+        const id=focusedResearchId();
+        if(!INDICATORS.some(x=>x.name===cfg.name)){INDICATORS.push(cfg);TD.rebuildIndicatorMenus();}
+        if(!state.panes[id].indicators.has(cfg.name))toggleIndicator(id,cfg);
+      },
+      removeIndicator:name=>{
+        const index=INDICATORS.findIndex(x=>x.name===name&&x.name.startsWith("PINE_local_"));
+        if(index<0)return;
+        for(const id of ["A","B"])if(state.panes[id].indicators.has(name))toggleIndicator(id,INDICATORS[index]);
+        INDICATORS.splice(index,1);TD.rebuildIndicatorMenus();
+      }
+    };
+    const portfolio=$("#portfolio-view"), trigger=$("#btn-portfolio"), host=$("#portfolio-body");
+    let activePortfolio=null;
+    function openPortfolio(open){
+      if(open===!portfolio.hidden)return;
+      if(open){
+        if(!window.TradeItPortfolio?.mount)return;
+        portfolio.hidden=false;document.body.classList.add("portfolio-open");
+        try{activePortfolio=window.TradeItPortfolio.mount(host,hooks);}
+        catch{host.textContent="Could not open your local portfolio. Your data was not changed.";}
+      }else{
+        try{activePortfolio?.dispose?.();}catch{}
+        activePortfolio=null;host.replaceChildren();portfolio.hidden=true;
+        document.body.classList.remove("portfolio-open");scheduleGeometry();
+      }
+      trigger.setAttribute("aria-pressed",String(open));
+    }
+    trigger.disabled = !window.TradeItPortfolio?.mount;
+    $("#mob-nav [data-dest=portfolio]").disabled = trigger.disabled;
+    trigger.onclick=()=>openPortfolio(portfolio.hidden);
+    $("#portfolio-close").onclick=()=>{openPortfolio(false);trigger.focus();};
+    document.addEventListener("tradeit:portfolio-view",e=>openPortfolio(Boolean(e.detail?.open)));
+    window.TradeItResearchHub?.init(hooks);
+    window.TradeItAdvancedAlerts?.start(hooks);
+  }
+
   // ── démarrage ─────────────────────────────────────────────────
   async function start() {
     klinecharts.registerLocale("en-US", {
@@ -3279,6 +3362,7 @@
     if (window.PINEIND) {
       await PINEIND.load();
       PINEIND.list().forEach(cfg => INDICATORS.push(cfg));
+      window.TradeItLocalPine?.load().forEach(cfg=>INDICATORS.push(cfg));
       TD.rebuildIndicatorMenus();
     }
 
@@ -3330,6 +3414,7 @@
       applyIndicators("A", []);
       applyIndicators("B", []);
     }
+    bindResearch(workspaceRestore);
     updateViewButton();
     updateSyncButton();
     // le chart de B a pu être initialisé masqué : on garantit sa taille finale

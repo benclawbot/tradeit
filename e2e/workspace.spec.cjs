@@ -103,3 +103,51 @@ test('indicator summary can collapse per pane without removing plots, and stays 
   await toggle.click();
   await expect(page.locator('#paneA .ind-legend-close')).toBeVisible();
 });
+
+async function research(page){
+  const mobile=page.locator('#mob-more');
+  if(await mobile.isVisible())await mobile.click();
+  await page.getByRole('button',{name:'Research',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Research',exact:true});
+  await expect(dialog).toBeVisible();
+  return page.locator('#research');
+}
+test('the Research hub fits without adding controls to the phone chart',async({page,site})=>{
+  await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
+  const hub=await research(page);
+  await expect(hub.getByRole('button',{name:/^Study/})).toBeVisible();
+  const b=await hub.boundingBox(),v=page.viewportSize();expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(v.width+1);
+  await hub.getByRole('button',{name:/^Study/}).click();
+  await hub.getByRole('button',{name:'Scan cached data'}).click();
+  await expect(hub).toContainText('AAPL');
+  await hub.getByRole('button',{name:'Back',exact:true}).click();
+  await hub.getByRole('button',{name:/^Indicator editor/}).click();
+  await hub.getByRole('button',{name:'Save and plot'}).click();
+  await expect(hub).not.toBeVisible();
+  await expect(page.locator('#legend-A button')).toHaveText('1 indicator');
+  await page.reload();
+  await expect(page.locator('#legend-A button')).toHaveText('1 indicator');
+});
+test('replay, strategy test and paper fill run on the native chart fixture',async({page,site})=>{
+  await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
+  const hub=await research(page);
+  await hub.getByRole('button',{name:/^Replay & practice/}).click();
+  await hub.getByRole('button',{name:'Start replay',exact:true}).click();
+  const canvas=hub.getByRole('img',{name:/Replayed candles/});
+  await expect(canvas).toBeVisible();
+  const label=await canvas.getAttribute('aria-label');
+  await hub.getByRole('button',{name:'Next candle',exact:true}).click();
+  await expect(canvas).not.toHaveAttribute('aria-label',label);
+  await hub.getByRole('button',{name:'Backtest',exact:true}).click();
+  await hub.getByRole('button',{name:'Run backtest',exact:true}).click();
+  await expect(hub).toContainText('Ending equity');
+  await hub.getByRole('button',{name:'Paper trading',exact:true}).click();
+  await hub.getByRole('button',{name:'Place simulated order',exact:true}).click();
+  await expect(hub).toContainText('No real order was placed');
+  await hub.getByRole('button',{name:'Close research'}).click();
+  await expect(hub).not.toBeVisible();
+  await page.reload();await expect(page.locator('#stA')).toHaveText('Native chart');
+  const reopened=await research(page);await reopened.getByRole('button',{name:/^Replay & practice/}).click();
+  await reopened.getByRole('button',{name:'Paper trading',exact:true}).click();
+  await expect(reopened).toContainText('held: 1');
+});

@@ -17,6 +17,14 @@ A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a sym
 <img src="docs/screenshots/mobile-chart.jpg" width="298" alt="TradeIt mobile chart with the navigation tabs">
 <img src="docs/screenshots/mobile-drawing-guide.jpg" width="298" alt="TradeIt mobile Draw panel with left-aligned tool labels and tap counts">
 
+**Research and portfolio** (synthetic demo data):
+
+<img src="docs/screenshots/mobile-research.jpg" width="265" alt="Phone Research menu, with the advanced tools tucked away from the chart">
+<img src="docs/screenshots/mobile-bar-replay.jpg" width="265" alt="Phone Bar Replay showing historical candles and playback controls">
+<img src="docs/screenshots/mobile-portfolio.jpg" width="265" alt="Phone Portfolio with balance, net deposits, gain and equity history">
+
+![TradeIt desktop comparing a stock with its benchmark using normalized returns](docs/screenshots/desktop-comparison.jpg)
+
 ## Start charting
 
 Open the app and search for a ticker, company name or currency pair such as **EUR/CHF**. On a phone, pinch a native chart to zoom around your fingers, or use the bottom tabs to switch between **Chart**, **Watchlist**, **Draw** and **Settings**. The chart price shows the source and provider period/date when available. The indicator chevron collapses labels to one line without turning off the plots. Each drawing tool shows what it does and how many taps it needs. Selecting a tool on a phone dismisses the drawer so your next tap lands on the chart. On iPad and desktop, open a second chart pane or drag the Watchlist and Draw panels by their dotted handles. Their positions are saved on that device.
@@ -47,6 +55,28 @@ Watchlist imports are read on your device. The complete lists, chart preferences
 Use **Data settings → Workspace backup → Export workspace** to download the saved workspace as JSON. If another tab changed the same file, TradeIt warns instead of overwriting it, and the export includes your unsaved draft separately. Backups do not include API keys. **Restore from backup…** previews a local merge of watchlists, drawings, and missing settings without replacing existing entries. If TradeIt detects an older on-device copy, **Review earlier local watchlists** offers recovery.
 
 An Alpha Vantage key is session-only by default. Choose **Remember on this device** to keep it in that browser. A key is sent directly to Alpha Vantage when needed, not to TradeIt’s server. Safari and the iPad Home Screen app use separate storage. **Test saved key** verifies the connection without revealing the key.
+
+## Research without paid data
+
+Open **Research** in the desktop toolbar or **⋯ → Research** on a phone. The main chart stays unchanged until you choose a tool.
+
+| Area | What you can do |
+| --- | --- |
+| Study | Screen your local watchlist cache by price, change and daily SMA20. Optionally request daily history for up to 12 symbols. Export the selected watchlist as TXT or native candle data as CSV; transfer selected workspace categories in a local backup. |
+| Chart tools | Compare performance on a common base, calculate ratios or spreads, and pin a normalized comparison to the native chart. Save a named two-pane layout, reuse its studies, mark risk/reward, and organize chart objects. Heikin Ashi uses synthetic candle values; the price-volume view is estimated from OHLCV, not bid/ask footprint data. |
+| Replay and practice | Step through past bars, test one of the included strategies with next-open fills and configurable fees, or practice with a local simulated order ledger. No real orders. |
+| Alerts | Combine up to three price, moving average, RSI, or trendline conditions. Fire once or on re-entry when TradeIt is open and visible. Closed-app delivery is not enabled. |
+| Company research | Browse SEC statements and filings, the BLS calendar, and recent Federal Reserve releases. SEC financials cover reporting issuers and data as filed; local SEC JSON files can be used if the live public service is unavailable. |
+| Market data | Start a public Kraken crypto stream, request supported Coinbase history with custom aggregation, or view Deribit BTC/ETH options data where available. For regular versus extended equity sessions, open your own session-labeled CSV. No exchange subscriptions or paid feeds are required by these tools. ECB FX fixings are not live FX. |
+| Indicator editor | Save small on-device Pine-style indicators using OHLC, volume, SMA, EMA or RSI. This is not a full Pine compiler or access to the TradingView community library. |
+
+## Portfolio
+
+On phones, tap **Portfolio** in the bottom bar. On desktop, use the toolbar. Choose a base currency and record deposits, withdrawals, purchases, sales, dividends, fees and valuation marks. For a foreign asset, enter the converted amount in your base currency. Estimated equity, net deposits, gains and average-cost realized/unrealized amounts are shown separately. The curve is built from dated recorded entries and marks, not assumed daily live prices. Available same-currency chart closes can be added locally; stale valuations are labeled.
+
+Under **Portfolio → Backup**, download a JSON backup for restoration or CSV for a spreadsheet. Import JSON to preview the entries first. Merging preserves existing records, skips identical entries and refuses conflicting IDs or incompatible currencies. Both the ledger and the backups are local; no account, automatic cloud sync, or broker execution.
+
+This release does not provide licensed streaming stock/FX coverage, global options or order-flow feeds, background push, a full Pine runtime, or live broker connectivity.
 
 ## Build and test
 

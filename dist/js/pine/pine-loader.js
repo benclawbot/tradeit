@@ -419,5 +419,11 @@
     return ready;
   }
 
-  window.PINEIND = { load, list: () => scripts.slice(), loaded: () => !!ready };
+  function registerLocal(id, source) {
+    if (!/^local_[a-f0-9]{16}$/.test(id)) throw Error("Invalid local indicator identifier");
+    const fresh = window.TradeItLocalPine.validate(source);
+    const previous = scripts.find(x=>x.name==="PINE_"+id);
+    return previous || register({file:id+".pine",source:fresh.source});
+  }
+  window.PINEIND = { load, registerLocal, list: () => scripts.slice(), loaded: () => !!ready };
 })();

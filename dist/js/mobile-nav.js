@@ -12,15 +12,15 @@ function floating(el){return el.getAttribute("data-floating")==="true"}
 function shown(el){return !el.classList.contains('collapsed')}
 function menu(open){actions.classList.toggle('mobile-open',open);more.setAttribute('aria-expanded',String(open))}
 function sync(){
- const watching=shown(side),drawing=shown(tools),open=settings.open;
- const states={settings:open,watch:!open&&watching,draw:!open&&drawing,chart:!open&&!watching&&!drawing};
+ const watching=shown(side),drawing=shown(tools),open=settings.open, portfolio=document.body.classList.contains('portfolio-open');
+ const states={settings:open,portfolio:!open&&portfolio,watch:!open&&!portfolio&&watching,draw:!open&&!portfolio&&drawing,chart:!open&&!portfolio&&!watching&&!drawing};
  buttons.forEach(b=>b.setAttribute('aria-pressed',String(states[b.dataset.dest])));
- scrim.hidden=!mq.matches||open||!((watching&&!floating(side))||(drawing&&!floating(tools)));
+ scrim.hidden=!mq.matches||open||portfolio||!((watching&&!floating(side))||(drawing&&!floating(tools)));
 }
 function go(dest){menu(false);for(const [id,[el,toggle]] of Object.entries(panels)){
  if(floating(el)&&id!==dest&&dest!=='chart')continue;
  if(shown(el)!==(id===dest))toggle.click();
-}if(dest==='settings'&&!settings.open)$('btn-data-settings').click();sync()}
+}d.dispatchEvent(new CustomEvent('tradeit:portfolio-view',{detail:{open:dest==='portfolio'}}));if(dest==='settings'&&!settings.open)$('btn-data-settings').click();sync()}
 nav.addEventListener('click',e=>{let b=e.target.closest('[data-dest]');if(b)go(b.dataset.dest=== 'settings'||b.getAttribute('aria-pressed')!=='true'?b.dataset.dest:'chart')});
 // Tool buttons arm their overlay in their own click handler. Bubble after it:
  // close the drawer only if the tool actually became active. The selecting tap
@@ -34,6 +34,6 @@ d.addEventListener("tradeit:chart-selected",()=>{if(mq.matches)go("chart");});
 more.onclick=()=>menu(!actions.classList.contains('mobile-open'));scrim.onclick=()=>{for(const [el,toggle] of Object.values(panels))if(shown(el)&&!floating(el))toggle.click();sync()};
 d.addEventListener('pointerdown',e=>{if(!actions.contains(e.target)&&!more.contains(e.target))menu(false)});
 d.addEventListener('keydown',e=>{if(e.key==='Escape'&&mq.matches&&!d.querySelector('dialog[open]'))go('chart')});
-for(let el of [side,tools,settings])new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class','open','data-floating']});
-settings.addEventListener('close',()=>{if(mq.matches)buttons[3].focus()});mq.addEventListener('change',()=>{menu(false);sync()});sync();
+for(let el of [side,tools,settings,document.body])new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class','open','data-floating']});
+settings.addEventListener('close',()=>{if(mq.matches)nav.querySelector('[data-dest="settings"]').focus()});mq.addEventListener('change',()=>{menu(false);sync()});sync();
 })();

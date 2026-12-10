@@ -24,12 +24,8 @@ await writeFile(resolve(out,"assets.mjs"),"export const assets=Object.assign(Obj
 await copyFile("server/entry.mjs",resolve(out,"index.js"));
 await copyFile("server/market.mjs",resolve(out,"market.mjs"));
 await copyFile("server/relay-guard.mjs",resolve(out,"relay-guard.mjs"));
-try {
-  await readFile(".openai/hosting.json");
-  await mkdir(resolve(dist,".openai"),{recursive:true});
-  await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json"));
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-  // An account-specific hosting manifest is only required to publish a Site.
-}
+await copyFile("dist/js/public-research-data.js",resolve(out,"public-research-data.js"));
+const researchSource=(await readFile("server/public-research.mjs","utf8")).replace("../dist/js/public-research-data.js","./public-research-data.js");
+await writeFile(resolve(out,"public-research.mjs"),researchSource);
+await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json"));
 console.log(`Embedded ${assetEntries.length} browser assets.`);

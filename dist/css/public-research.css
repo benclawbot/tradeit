@@ -1,0 +1,9 @@
+.research-public-data { min-width: 0; overflow-wrap: anywhere; }
+.research-fin-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap: .5rem; }
+.research-public-data :is(input,button,select) { max-width: 100%; box-sizing: border-box; min-height: 44px; }
+.research-public-data a { color: var(--accent, #76c8fe); text-underline-offset: .2em; }
+.research-public-data details { border-block-start: 1px solid var(--line, #494f61); padding: .35rem 0; }
+.research-public-data summary { min-height: 44px; align-content: center; cursor: pointer; }
+.research-public-data dl { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); gap: .3rem .8rem; }
+.research-public-data dd { text-align: end; margin: 0; font-variant-numeric: tabular-nums; }
+.research-public-data [hidden] { display:none !important; }

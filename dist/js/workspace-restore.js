@@ -13,7 +13,7 @@ function watch(v){if(!keys(v,['symbols','lists','listNames','grouping','active',
  if(v.active!==undefined&&(!Number.isInteger(v.active)||v.active<0||v.active>=lists.length))return false;
  if(v.listNames&&(!Array.isArray(v.listNames)||v.listNames.length!==lists.length||!v.listNames.every(n=>str(n,200)&&n.trim())))return false;
  return !v.grouping||(Array.isArray(v.grouping)&&v.grouping.length===lists.length&&v.grouping.every(g=>keys(g,['sections','flags','byTicker'])&&Array.isArray(g.sections)&&g.sections.length<=60&&g.sections.every(s=>keys(s,['id','name'])&&safeId(s.id)&&str(s.name,100))&&['byTicker','flags'].every(k=>!g[k]||(obj(g[k])&&Object.entries(g[k]).every(([id,val])=>symbol(id)&&safeId(val))))))}
-const names=new Set('segment straightLine verticalStraightLine horizontalStraightLine rayLine priceRange priceLine rect parallelStraightLine priceChannelLine fibonacciLine volumeProfile'.split(' '));
+const names=new Set('segment straightLine verticalStraightLine horizontalStraightLine rayLine priceRange priceLine rect parallelStraightLine priceChannelLine fibonacciLine tradeitRiskReward volumeProfile'.split(' '));
 function drawing(d){return keys(d,['id','groupId','name','points','styles','extendData','lock','visible'])&&safeId(d.id)&&names.has(d.name)&&Array.isArray(d.points)&&d.points.length<=16&&d.points.every(p=>keys(p,['timestamp','value'])&&Number.isFinite(p.timestamp)&&Number.isFinite(p.value))&&(!d.styles||cfg(d.styles))&&(!d.extendData||cfg(d.extendData))&&(!d.groupId||safeId(d.groupId))}
 const list=x=>Array.isArray(x)&&x.length<=10000&&x.every(drawing);
 function validate(k,v){if(k==='watchlist.json')return watch(v);if(k==='prefs.json')return keys(v,['params','toolColors','palette','drawStyle'])&&cfg(v);
