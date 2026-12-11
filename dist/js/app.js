@@ -1740,6 +1740,17 @@
     bar.append(link,btn);box.append(frame,bar);p.el.parentElement.append(box);p.fallback=box;return true;
   }
 
+  function refreshPositionLine(p) {
+    const layer=window.TradeItPositionLine, link=window.TradeItPortfolioChartPosition, portfolio=window.TradeItPortfolio;
+    if(!layer||!link||!p?.chart)return;
+    if(!p.nativeResearchKey||p.loading||p.nativeResearchKey!==p.sym+"|"+p.interval){layer.remove(p.chart);return;}
+    const info={symbol:p.sym,cls:p.cls,meta:p.meta,fallback:!!p.fallback,replay:replayTarget?.pane===p,currency:p.meta?.currency};
+    try{layer.apply(p.chart,link.line(portfolio,link.local(portfolio),info),info);}catch{layer.remove(p.chart);}
+  }
+  function refreshPositionLines(){Object.values(state.panes).forEach(refreshPositionLine);}
+  window.addEventListener("tradeit:portfolio-changed",refreshPositionLines);
+  window.addEventListener("storage",ev=>{if(ev.key===null||ev.key===window.TradeItPortfolioChartPosition?.key)refreshPositionLines();});
+
   const chartFeed = window.TradeItChartFeed.create({load:(...args)=>TD.loadCandles(...args)});
   async function loadPane(id) {
     const p = state.panes[id];
@@ -1749,6 +1760,7 @@
     if(replayTarget?.pane===p)researchReplay(null);
     p.loading = true;
     p.nativeResearchKey=null;
+    refreshPositionLine(p);
     setPriceContext(id,null,"Loading price…");
     setPaneStatus(id, "loading…");
     const feed = await chartFeed.request(p,sym,cls,interval,{
@@ -1797,7 +1809,7 @@
     } catch {
       if (feed.current()){setPriceContext(id,null,"Price unavailable");setPaneStatus(id,"Could not display this chart","err");}
     } finally {
-      if (feed.current()) p.loading = false;
+      if (feed.current()) {p.loading = false;refreshPositionLine(p);}
     }
   }
 
@@ -3214,13 +3226,13 @@
     if (!bars) {
       const target=replayTarget;replayTarget=null;
       if(target&&target.pane.nativeResearchKey===target.series&&!target.pane.loading&&!target.pane.fallback)
-        target.pane.chart.applyNewData(target.original);
+        {target.pane.chart.applyNewData(target.original);refreshPositionLine(target.pane);}
       return;
     }
     const p=state.panes[focusedResearchId()], series=p?.sym+"|"+p?.interval;
     if (!p||p.loading||p.fallback||p.nativeResearchKey!==series||!Array.isArray(bars))return;
     if(!replayTarget)replayTarget={pane:p,series,original:p.chart.getDataList().slice()};
-    if(replayTarget.pane===p&&replayTarget.series===series)p.chart.applyNewData(bars);
+    if(replayTarget.pane===p&&replayTarget.series===series){p.chart.applyNewData(bars);refreshPositionLine(p);}
   }
   function bindResearch(workspaceRestore) {
     const hooks={

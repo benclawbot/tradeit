@@ -13,6 +13,24 @@ function fx(e,base){
  if(e.fxSource!==undefined&&(typeof e.fxSource!=='string'||e.fxSource.length>160||!e.fxSource.trim()))throw Error('Invalid FX source.');
  return {currency,rate};
 }
+// Exact ticker and price-unit match only. The base-currency ledger is never
+// relabelled; sale proceeds and sale fees do not change the remaining entry basis.
+function nativePosition(book,symbol,quoteCurrency,asOf=today()){
+ if(!book||!Array.isArray(book.entries)||!symbol||!dateOK(asOf))return null;
+ const rows=book.entries.filter(e=>e.symbol===symbol&&trade(e.kind)&&e.date<=asOf).sort((a,b)=>a.date.localeCompare(b.date));
+ let qty=0,cost=0;
+ for(const e of rows){
+  check(e);const denomination=fx(e,book.base).currency;
+  if(e.kind==='buy'){const value=e.qty*e.amount+(e.fee||0);
+   if(cost!==null)cost=denomination===quoteCurrency&&finite(value)&&finite(cost+value)?cost+value:null;qty+=e.qty;
+  }else{
+   if(qty<=0||e.qty>qty+1e-10*Math.min(1,qty))throw Error('Sale exceeds recorded holdings.');
+   const remain=Math.max(0,qty-e.qty);
+   if(remain<=Number.EPSILON*Math.max(e.qty,qty)*4){qty=0;cost=0}else{if(cost!==null)cost*=remain/qty;qty=remain}
+  }
+ }
+ return qty>0?{symbol,qty,currency:quoteCurrency,average:cost===null?null:cost/qty,cost}:null;
+}
 function available(book,symbol,date,editId){
  if(!dateOK(date)||!symbol)return 0;
  const at=editId?book.entries.findIndex(e=>e.id===editId):-1,pos=at<0?book.entries.length:at;
@@ -90,6 +108,7 @@ function mount(host,hooks={}){
   if(!root.navigator?.locks?.request)throw Error('Safe local saving is unavailable in this browser. Nothing was overwritten.');
   const expected=baseRaw;await root.navigator.locks.request(KEY,()=>{if(root.localStorage.getItem(KEY)!==expected)throw Error('Another tab updated your portfolio. Reload the portfolio before editing.');
    const text=JSON.stringify(next);root.localStorage.setItem(KEY,text);if(root.localStorage.getItem(KEY)!==text)throw Error('Could not verify the local save.');book=next;baseRaw=text});
+  if(typeof root.dispatchEvent==='function'&&typeof root.Event==='function')root.dispatchEvent(new root.Event('tradeit:portfolio-changed'));
   if(!disposed){edit=null;remove=null;draw();say(message)}
  }
  const fmt=(v,d=2)=>v===null?'Unavailable':v.toLocaleString(undefined,{maximumFractionDigits:d}),money=v=>v===null?'Unavailable':fmt(v)+' '+book.base;
@@ -301,5 +320,5 @@ function mount(host,hooks={}){
  }
  load();draw();return {refresh(){edit=null;remove=null;load();draw()},dispose(){disposed=true;shell.remove()}};
 }
-root.TradeItPortfolio=Object.freeze({mount,calculate,decode,empty,backup,importPreview,csv,available,availableToSell:available});
+root.TradeItPortfolio=Object.freeze({mount,calculate,decode,empty,backup,importPreview,csv,nativePosition,available,availableToSell:available});
 })(typeof window==='undefined'?globalThis:window);

@@ -119,10 +119,10 @@ window.TD = (() => {
     if (!bars.length) throw new Error("Alpha Vantage returned no chart data");
     return {ok:true,symbol:sym,interval,source:"Alpha Vantage",asOf:bars.at(-1).t,bars};
   }
-  function marketBars(j) {
+  function marketBars(j,requested=j.symbol) {
     if (!j.ok || !Array.isArray(j.bars) || !j.bars.length) throw new Error(j.error || "Market data is unavailable");
     return {
-      meta:{symbol:j.symbol,currency:j.currency || "",interval:j.interval,range:j.range,source:j.source,asOf:j.asOf,referenceOnly:j.referenceOnly===true},
+      meta:{symbol:requested,listing:window.TradeItPortfolioChartPosition?.identity(j)||null,currency:j.currency || "",interval:j.interval,range:j.range,source:j.source,asOf:j.asOf,referenceOnly:j.referenceOnly===true},
       bars:j.bars.map(b=>({timestamp:b.t*1000,open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v}))
     };
   }
@@ -131,6 +131,13 @@ window.TD = (() => {
     const crypto = isCrypto(sym,cls);
     if(sym.includes(":")){
       if(crypto&&window.TradeItBrowserMarket)return marketBars(await window.TradeItBrowserMarket.crypto(sym,interval,1000));
+      if(cls==="stock"||cls==="etf"){
+        const listings=window.TradeItPortfolioChartPosition,candidate=listings?.candidate(sym);
+        if(candidate){
+          const j=await yahoo(candidate,interval,3500);
+          if(listings.identity(j)?.qualified===sym)return marketBars(j,sym);
+        }
+      }
       throw new Error("Chart history is unavailable for this exact venue. Its quote may still be available.");
     }
     if(!crypto)await alphaKeyReady();
