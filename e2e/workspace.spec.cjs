@@ -136,7 +136,15 @@ test('native chart replay, strategy report, and paper ticket have independent en
   const picker=page.locator('.replay-picker');
   await expect(picker).toBeVisible();
   const box=await picker.boundingBox();
-  await picker.click({position:{x:box.width*.32,y:box.height*.35}});
+  // Synthetic fixtures can contain fewer bars than fit the viewport. Choose a
+  // known visible historical candle rather than clicking the empty plot margin.
+  const x=await page.evaluate(width=>{
+    const chart=window.TD.state.panes.A.chart,scale=chart.getChartStore().getTimeScaleStore();
+    const points=chart.getDataList().slice(0,-2).map((_,i)=>scale.dataIndexToCoordinate(i));
+    return points.filter(px=>px>8&&px<width-8).sort((a,b)=>Math.abs(a-width/2)-Math.abs(b-width/2))[0];
+  },box.width);
+  expect(Number.isFinite(x)).toBe(true);
+  await picker.click({position:{x,y:box.height*.35}});
   await expect.poll(candles).toBeLessThan(total);
   const starting=await candles();
   await bar.getByRole('button',{name:'Step',exact:true}).click();
