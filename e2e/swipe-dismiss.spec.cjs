@@ -11,6 +11,6 @@ test('mobile chart sheets dismiss down; not sideways, from controls, in confirma
  await swipe(side.locator('#wl-switch'),0,100);await expect(side).not.toHaveClass(/collapsed/);
  await swipe(side.locator('.side-title'),2,91);await expect(chart).toHaveAttribute('aria-pressed','true');
  await nav.locator('[data-dest=draw]').click();await swipe(page.locator('.tm-head'),1,92);await expect(chart).toHaveAttribute('aria-pressed','true');
- await nav.locator('[data-dest=settings]').click();const settings=page.locator('#data-settings');await page.locator('#alpha-key').fill('SYNTHETIC');await swipe(settings.locator('h2'),1,88);await expect(settings).toBeVisible();
+ await page.locator('#mob-more').click();await page.locator('#btn-data-settings').click();const settings=page.locator('#data-settings');await page.locator('#alpha-key').fill('SYNTHETIC');await swipe(settings.locator('h2'),1,88);await expect(settings).toBeVisible();
  await page.locator('#alpha-key').fill('');await page.locator('#data-close').focus();await swipe(settings.locator('h2'),2,90);await expect(settings).not.toBeVisible();
 });

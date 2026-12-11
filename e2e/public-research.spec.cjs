@@ -9,11 +9,9 @@ async function publicResearchFixture(u){
 }
 const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');const site=await originFixture({publicResearchFixture});try{await use(site)}finally{await site.close()}}});
 async function open(page){
- const more=page.locator('#mob-more');
- if(await more.isVisible())await more.click();
- await page.getByRole('button',{name:'Research',exact:true}).click();
+ await page.getByRole('button',{name:'Explore',exact:true}).click();
  const dlg=page.locator('#research');
- await dlg.getByRole('button',{name:/Company research/i}).click();
+ await dlg.getByRole('button',{name:"Companies & events"}).click();
  return dlg;
 }
 test('Company research stays opt-in, switches statement and news, shows failures without inventing data',async({page,site})=>{

@@ -1757,7 +1757,8 @@
     if (!p.sym) return;
     const { sym, cls, interval } = p;
     const forex = TD.isForex(sym,cls), crypto = TD.isCrypto(sym,cls);
-    if(replayTarget?.pane===p)researchReplay(null);
+    document.dispatchEvent(new CustomEvent("tradeit:replay-feed", {detail:{paneId:id}}));
+    if(replayTarget?.pane===p){researchReplay(null);document.dispatchEvent(new Event("tradeit:replay-invalidated"));}
     p.loading = true;
     p.nativeResearchKey=null;
     refreshPositionLine(p);
@@ -3217,32 +3218,59 @@
     if(!p)return null;
     const ready=p.nativeResearchKey===p.sym+"|"+p.interval&&!p.loading&&!p.fallback;
     const dataset=ready?(replayTarget?.pane===p?replayTarget.original:p.chart.getDataList()):[];
-    return {symbol:p.sym,class:p.cls,interval:p.interval,source:ready?p.meta?.source:null,
+    return {paneId:focusedResearchId(),symbol:p.sym,class:p.cls,interval:p.interval,source:ready?p.meta?.source:null,
       referenceOnly:ready&&Boolean(p.meta?.referenceOnly),currency:p.currency,
       bars:(dataset||[]).map(b=>({timestamp:b.timestamp,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})),
       trendlines:(ready?TDRAW.serialize(p.chart):[]).filter(x=>["segment","straightLine","rayLine"].includes(x.name)).map(x=>({name:x.name,points:x.points}))};
   };
+  function replayPrice(id,p,bars,historical){
+    const last=bars.at(-1);
+    const meta=historical?{...p.meta,asOf:last?.timestamp/1000,source:"Historical replay"}:p.meta;
+    const quote=window.TradeItChartFeed.priceLine(meta,last,p.interval,p.cls);
+    setPriceContext(id,historical?{...quote,detail:"Historical candle, not a current quote."}:quote);
+  }
+  function pickReplayStart(onPick) {
+    const id=focusedResearchId(),p=state.panes[id],widget=p?.chart.getDom("candle_pane","main");
+    if(!widget||p.loading||p.fallback)return ()=>{};
+    const bar=document.createElement("div");bar.className="replay-picker";bar.setAttribute("aria-hidden","true");widget.append(bar);
+    const cleanup=()=>bar.remove();
+    bar.addEventListener("pointermove",e=>{bar.style.setProperty("--local-x",(e.clientX-bar.getBoundingClientRect().left)+"px");bar.dataset.preview="true";});
+    bar.addEventListener("pointerleave",()=>delete bar.dataset.preview);
+    bar.addEventListener("click",e=>{
+      e.stopPropagation();
+      const x=e.clientX-bar.getBoundingClientRect().left;
+      const {dataIndex}=p.chart.convertFromPixel({x},{paneId:"candle_pane"});
+      const rows=p.chart.getDataList();
+      if(Number.isInteger(dataIndex)&&dataIndex>=0&&dataIndex<rows.length-1)onPick(rows[dataIndex].timestamp);
+    });
+    return cleanup;
+  }
   function researchReplay(bars) {
     if (!bars) {
       const target=replayTarget;replayTarget=null;
       if(target&&target.pane.nativeResearchKey===target.series&&!target.pane.loading&&!target.pane.fallback)
-        {target.pane.chart.applyNewData(target.original);refreshPositionLine(target.pane);}
+        {target.pane.chart.applyNewData(target.original);replayPrice(target.id,target.pane,target.original,false);refreshPositionLine(target.pane);}
       return;
     }
-    const p=state.panes[focusedResearchId()], series=p?.sym+"|"+p?.interval;
+    const id=replayTarget?.id||focusedResearchId(),p=state.panes[id], series=p?.sym+"|"+p?.interval;
     if (!p||p.loading||p.fallback||p.nativeResearchKey!==series||!Array.isArray(bars))return;
-    if(!replayTarget)replayTarget={pane:p,series,original:p.chart.getDataList().slice()};
-    if(replayTarget.pane===p&&replayTarget.series===series){p.chart.applyNewData(bars);refreshPositionLine(p);}
+    if(!replayTarget)replayTarget={id,pane:p,series,original:p.chart.getDataList().slice()};
+    if(replayTarget.pane===p&&replayTarget.series===series){p.chart.applyNewData(bars);replayPrice(id,p,bars,true);refreshPositionLine(p);}
   }
   function bindResearch(workspaceRestore) {
     const hooks={
       chart:researchChart,
       applyReplay:researchReplay,
+      pickReplayStart,
+      simulationChart:()=>{
+        const c=researchChart();
+        return c&&replayTarget?.id===c.paneId?{...c,bars:replayTarget.pane.chart.getDataList().slice(),replaying:true}:c;
+      },
       watchlist:()=>({name:state.watchNames[state.wlActive],symbols:state.watchlist.map(w=>({...w})),quotes:{...state.quotes}}),
       candles:(sym,cls,interval)=>TD.loadCandles(sym,cls,interval),
       backup:()=>TD.exportWorkspace(),
       previewTransfer:(doc,label)=>{
-        $("#research").close();
+        if($("#research").open)$("#research").close();
         $("#btn-data-settings").click();
         return workspaceRestore.preview(doc,label);
       },

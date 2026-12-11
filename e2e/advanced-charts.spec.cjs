@@ -2,8 +2,7 @@ const {test:base,expect}=require('playwright/test');
 const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');let site=await originFixture();try{await use(site)}finally{await site.close()}}});
 test('Research chart studies and native drawings stay accessible on phone and desktop',async({page,site,isMobile})=>{
  await page.goto(site.url);await page.waitForFunction(()=>window.TD?.state?.panes?.A?.chart?.getDataList()?.length>5);
- if(isMobile)await page.locator('#mob-more').click();
- await page.locator('#btn-research').click();await page.locator('[data-tool="TradeItAdvancedCharts"]').click();
+ await page.locator('#chart-study').click();await page.locator('[data-tool="TradeItAdvancedCharts"]').click();
  const host=page.locator('#research-tool');await host.locator('summary').filter({hasText:'Compare & chart spreads'}).click();
  await host.getByRole('button',{name:'Compare on one chart'}).click();await expect(host.getByRole('img',{name:/common base 100/})).toBeVisible();
  await host.getByRole('button',{name:'Pin comparison on native chart'}).click();await expect(host.getByRole('status')).toContainText('Pinned');

@@ -30,7 +30,6 @@ function attach(w){
    ![...doc.querySelectorAll('dialog[open]')].some(d=>d!==panel)&&
    !(key==='watch'&&shown(doc.getElementById('wl-rename-form')))&&
    !(key==='settings'&&(shown(doc.getElementById('restore-preview'))||shown(doc.getElementById('workspace-recovery-confirm'))||doc.getElementById('alpha-key')?.value))&&
-   !(key==='research'&&!shown(doc.getElementById('research-home')))&&
    !panel.querySelector('input:focus,textarea:focus,select:focus,[contenteditable="true"]:focus')&&!closer.disabled;
   panel.addEventListener('touchstart',ev=>{
    track=null;if(ev.touches.length!==1||!open()||ev.defaultPrevented)return;

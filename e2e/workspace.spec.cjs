@@ -73,8 +73,9 @@ test('a healthy native stock feed works without a key and workspace export stays
   await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
   await expect(page.locator('#price-context-A')).toContainText(/yahoo/i);
   await expect(page.locator('#paneA .stock-chart-fallback')).toHaveCount(0);
-  const next=page.locator('#mob-nav [data-dest="settings"]');
-  if(await next.isVisible())await next.click();else await page.locator('#btn-data-settings').click();
+  const more=page.locator('#mob-more');
+  if(await more.isVisible())await more.click();
+  await page.locator('#btn-data-settings').click();
   const dialog=page.getByRole('dialog',{name:'Data settings'});
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#alpha-remember')).not.toBeChecked();
@@ -106,23 +107,18 @@ test('indicator summary can collapse per pane without removing plots, and stays 
   await expect(page.locator('#paneA .ind-legend-close')).toBeVisible();
 });
 
-async function research(page){
-  const mobile=page.locator('#mob-more');
-  if(await mobile.isVisible())await mobile.click();
-  await page.getByRole('button',{name:'Research',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'Research',exact:true});
-  await expect(dialog).toBeVisible();
-  return page.locator('#research');
-}
-test('the Research hub fits without adding controls to the phone chart',async({page,site})=>{
+test('Explore and chart studies are direct entry points on phone and desktop',async({page,site})=>{
   await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
-  const hub=await research(page);
-  await expect(hub.getByRole('button',{name:/^Study/})).toBeVisible();
-  const b=await hub.boundingBox(),v=page.viewportSize();expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(v.width+1);
-  await hub.getByRole('button',{name:/^Study/}).click();
-  await hub.getByRole('button',{name:'Scan cached data'}).click();
-  await expect(hub).toContainText('AAPL');
-  await hub.getByRole('button',{name:'Back',exact:true}).click();
+  await page.getByRole('button',{name:'Explore',exact:true}).click();
+  const panel=page.getByRole('dialog',{name:'Explore',exact:true});
+  await expect(panel.getByRole('heading',{name:'Watchlist screener'})).toBeVisible();
+  await expect(panel).toContainText('AAPL');
+  await panel.getByText('Filters',{exact:true}).click();
+  await expect(panel.getByRole('spinbutton',{name:'Minimum price'})).toBeVisible();
+  const b=await panel.boundingBox(),v=page.viewportSize();expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(v.width+1);
+  await panel.getByRole('button',{name:'Close panel'}).click();
+  await page.getByRole('button',{name:'Studies',exact:true}).click();
+  const hub=page.locator('#research');
   await hub.getByRole('button',{name:/^Indicator editor/}).click();
   await hub.getByRole('button',{name:'Save and plot'}).click();
   await expect(hub).not.toBeVisible();
@@ -130,26 +126,38 @@ test('the Research hub fits without adding controls to the phone chart',async({p
   await page.reload();
   await expect(page.locator('#legend-A button')).toHaveText('1 indicator');
 });
-test('replay, strategy test and paper fill run on the native chart fixture',async({page,site})=>{
+test('native chart replay, strategy report, and paper ticket have independent entry points',async({page,site})=>{
   await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
-  const hub=await research(page);
-  await hub.getByRole('button',{name:/^Replay & practice/}).click();
-  await hub.getByRole('button',{name:'Start replay',exact:true}).click();
-  const canvas=hub.getByRole('img',{name:/Replayed candles/});
-  await expect(canvas).toBeVisible();
-  const label=await canvas.getAttribute('aria-label');
-  await hub.getByRole('button',{name:'Next candle',exact:true}).click();
-  await expect(canvas).not.toHaveAttribute('aria-label',label);
-  await hub.getByRole('button',{name:'Backtest',exact:true}).click();
+  const candles=()=>page.evaluate(()=>window.TD.state.panes.A.chart.getDataList().length);
+  const total=await candles();
+  await page.getByRole('button',{name:'Replay',exact:true}).click();
+  const bar=page.locator('#chart-replay-transport');
+  await expect(bar).toBeVisible();
+  const picker=page.locator('.replay-picker');
+  await expect(picker).toBeVisible();
+  const box=await picker.boundingBox();
+  await picker.click({position:{x:box.width*.32,y:box.height*.35}});
+  await expect.poll(candles).toBeLessThan(total);
+  const starting=await candles();
+  await bar.getByRole('button',{name:'Step',exact:true}).click();
+  await expect.poll(candles).toBe(starting+1);
+  await bar.getByRole('button',{name:'Return to latest',exact:true}).click();
+  await expect(bar).not.toBeVisible();
+  await expect.poll(candles).toBe(total);
+  await page.getByRole('button',{name:'Studies',exact:true}).click();
+  const hub=page.locator('#research');
+  await hub.getByRole('button',{name:/^Strategy Tester/}).click();
   await hub.getByRole('button',{name:'Run backtest',exact:true}).click();
+  await expect(hub.getByRole('heading',{name:'Strategy report'})).toBeVisible();
   await expect(hub).toContainText('Ending equity');
-  await hub.getByRole('button',{name:'Paper trading',exact:true}).click();
+  await hub.getByText(/^Trades \(/).click();
+  await expect(hub.locator('.strategy-trades')).toBeVisible();
+  await hub.getByRole('button',{name:'Close panel'}).click();
+  await page.getByRole('button',{name:'Paper',exact:true}).click();
   await hub.getByRole('button',{name:'Place simulated order',exact:true}).click();
   await expect(hub).toContainText('No real order was placed');
-  await hub.getByRole('button',{name:'Close research'}).click();
-  await expect(hub).not.toBeVisible();
+  await hub.getByRole('button',{name:'Close panel'}).click();
   await page.reload();await expect(page.locator('#stA')).toHaveText('Native chart');
-  const reopened=await research(page);await reopened.getByRole('button',{name:/^Replay & practice/}).click();
-  await reopened.getByRole('button',{name:'Paper trading',exact:true}).click();
-  await expect(reopened).toContainText('held: 1');
+  await page.getByRole('button',{name:'Paper',exact:true}).click();
+  await expect(hub).toContainText('held: 1');
 });

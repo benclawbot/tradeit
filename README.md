@@ -17,10 +17,8 @@ A charting workspace for stocks, ETFs, crypto and foreign exchange. Search a sym
 <img src="docs/screenshots/mobile-chart-polished.jpg" width="298" alt="TradeIt mobile chart with the navigation tabs">
 <img src="docs/screenshots/mobile-drawing-guide.jpg" width="298" alt="TradeIt mobile Draw panel with left-aligned tool labels and tap counts">
 
-**Research and portfolio** (synthetic demo data):
+**Portfolio** (synthetic demo data):
 
-<img src="docs/screenshots/mobile-research.jpg" width="265" alt="Phone Research menu, with the advanced tools tucked away from the chart">
-<img src="docs/screenshots/mobile-bar-replay.jpg" width="265" alt="Phone Bar Replay showing historical candles and playback controls">
 <img src="docs/screenshots/mobile-portfolio.jpg" width="265" alt="Phone Portfolio with balances and an equity curve labeled by date and currency">
 
 <img src="docs/screenshots/mobile-asset-ledger.jpg" width="265" alt="Filtered asset ledger with edit actions on phone">
@@ -62,7 +60,12 @@ An Alpha Vantage key is session-only by default. Choose **Remember on this devic
 
 ## Research without paid data
 
-Open **Research** in the desktop toolbar or **⋯ → Research** on a phone. The main chart stays unchanged until you choose a tool.
+Open **Explore** from the bottom navigation on a phone or from the desktop toolbar. The screener starts on the current watchlist; use **Filters** to refine it, or switch to **Companies & events** or **Market data**. The chart has dedicated **Replay**, **Studies**, and **Paper** controls:
+
+- **Replay**: tap a historical candle or use the start slider, then play, pause, step and return to the latest bars without opening another chart.
+- **Studies → Strategy Tester**: run a test and review the report’s metrics and fills. The same menu holds comparison, chart studies, alerts and the local indicator editor.
+- **Paper**: open a simulated ticket and review local positions and fills. Not linked to real trading or the Portfolio; no fills while the chart is in replay.
+- **Data settings → Workspace export & transfer** (under **⋯** on mobile): local watchlist and candle export, plus selective workspace transfer.
 
 | Area | What you can do |
 | --- | --- |

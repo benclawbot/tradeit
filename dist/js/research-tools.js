@@ -30,8 +30,10 @@ function mount(host,hooks){host.replaceChildren();let latest=null,epoch=0,histor
  const labels=(p,title,e)=>{const l=n('label',title);l.append(e);p.append(l);return e};
  const field=(p,title)=>{const e=n('input');e.type='number';e.step='any';e.placeholder='Any';return labels(p,title,e)};
  const sel=(p,title,options)=>{const e=n('select');for(const [v,t]of options){const o=n('option',t);o.value=v;e.append(o)}return labels(p,title,e)};
+ if(hooks.surface!=='transfer'){
  const screen=sect('Watchlist screener','Filter prices in each ticker’s quote currency, daily percentage changes and the latest daily close versus its 20-session simple average. Missing quotes are never treated as zero.');
- const fields=group(screen),min=field(fields,'Minimum price'),chg=field(fields,'Minimum change (%)'),tech=sel(fields,'Daily close vs SMA20',[['any','Any'],['above','Above'],['below','Below']]),mode=sel(fields,'Show',[['match','Matches & missing'],['all','All results']]);
+ const filter=n('details');filter.className='tr-screener-filters';filter.append(n('summary','Filters'));screen.append(filter);
+ const fields=group(filter),min=field(fields,'Minimum price'),chg=field(fields,'Minimum change (%)'),tech=sel(fields,'Daily close vs SMA20',[['any','Any'],['above','Above'],['below','Below']]),mode=sel(fields,'Show',[['match','Matches & missing'],['all','All results']]);
  const actions=group(screen),summary=n('p'),rows=n('ul');rows.className='tr-results';screen.append(summary,rows);
  const num=e=>e.value===''?null:Number(e.value);let more=30;
  function paint(){if(!latest)return;results=scan(latest,history,{min:num(min),chg:num(chg),technical:tech.value});rows.replaceChildren();const display=results.filter(r=>mode.value==='all'||r.state!=='No match');
@@ -48,6 +50,9 @@ function mount(host,hooks){host.replaceChildren();let latest=null,epoch=0,histor
  try{await Promise.all([worker(),worker()]);if(turn===epoch){paint();say('Daily-history scan finished for '+cursor+' selected watchlist tickers.')}}finally{if(turn===epoch){busy=false;fetchBtn.disabled=false}}});
  screen.insertBefore(n('p','Scan cached data stays on this device. Fetch daily history sends up to 12 ticker symbols to the configured market providers, two at a time. No sample prices are substituted.'),summary);
  for(const e of [min,chg,tech,mode])e.oninput=e.onchange=()=>paint();
+ local();
+ }
+ if(hooks.surface!=='screen'){
  const file=sect('Export data','Save ticker IDs from the active watchlist or the bars currently loaded on the native chart. FX reference observations export as close only; missing volume is blank.');
  const name=x=>String(x||'TradeIt').replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,72);
  function download(filename,payload,type){const u=URL.createObjectURL(new Blob([payload],{type}));const a=n('a');a.href=u;a.download=filename;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);say('Download prepared: '+filename)}
@@ -60,6 +65,7 @@ function mount(host,hooks){host.replaceChildren();let latest=null,epoch=0,histor
  const picker=n('input');picker.type='file';picker.accept='.json,application/json';picker.hidden=true;xfer.append(picker);btn(xacts,'Preview local file…',()=>{picker.value='';picker.click()});
  picker.onchange=safe(async()=>{const f=picker.files?.[0];if(!f)return;if(f.size>8*1024*1024)throw Error('Maximum file size is 8 MiB.');if(!hooks.previewTransfer||!root.TradeItWorkspaceRestore)throw Error('Workspace restore unavailable.');
  const b=choose(root.TradeItWorkspaceRestore.parse(await f.text()),cat());await hooks.previewTransfer(b,'Selected categories from transfer')});
+ }
  main.append(alert);return ()=>{epoch++;main.remove()}
 }
 root.TradeItResearchTools=Object.freeze({mount,txt,csv,trend,scan,choose});
