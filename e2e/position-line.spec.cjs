@@ -32,5 +32,15 @@ test('native chart follows editable portfolio average and removes it after close
  await p.getByRole('button',{name:'Save entry',exact:true}).click();
  await expect(p).toContainText('Entry saved on this device');
  await back();await expect.poll(avg).toBe(null);
+ // The marker is removed without blanking the primary pane canvas.
+ await expect.poll(()=>page.locator('#chartA').evaluate(el=>{
+  const canvases=[...el.querySelectorAll('canvas')].filter(c=>c.width>=80&&c.height>=80);
+  return canvases.some(c=>{
+   const ctx=c.getContext('2d');if(!ctx)return false;
+   const {data}=ctx.getImageData(0,0,c.width,c.height);
+   for(let p=3;p<data.length;p+=4)if(data[p]>0)return true;
+   return false;
+  });
+ })).toBe(true);
  await page.reload();await expect(page.locator('#stA')).toHaveText('Native chart');await expect.poll(avg).toBe(null);
 });

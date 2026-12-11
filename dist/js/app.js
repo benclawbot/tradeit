@@ -1747,7 +1747,7 @@
     const info={symbol:p.sym,cls:p.cls,meta:p.meta,fallback:!!p.fallback,replay:replayTarget?.pane===p,currency:p.meta?.currency};
     try{layer.apply(p.chart,link.line(portfolio,link.local(portfolio),info),info);}catch{layer.remove(p.chart);}
   }
-  function refreshPositionLines(){Object.values(state.panes).forEach(refreshPositionLine);}
+  function refreshPositionLines(){if(!document.body.classList.contains("portfolio-open"))Object.values(state.panes).forEach(refreshPositionLine);}
   window.addEventListener("tradeit:portfolio-changed",refreshPositionLines);
   window.addEventListener("storage",ev=>{if(ev.key===null||ev.key===window.TradeItPortfolioChartPosition?.key)refreshPositionLines();});
 
@@ -3278,7 +3278,11 @@
       }else{
         try{activePortfolio?.dispose?.();}catch{}
         activePortfolio=null;host.replaceChildren();portfolio.hidden=true;
-        document.body.classList.remove("portfolio-open");scheduleGeometry();
+        document.body.classList.remove("portfolio-open");
+        // A canvas redraw while Portfolio is visible may have measured 0px.
+        // Force a fresh measurement even when the revealed pane is the same size.
+        for(const pane of Object.values(state.panes))pane._geomSig=null;
+        resizeVisibleCharts();refreshPositionLines();
       }
       trigger.setAttribute("aria-pressed",String(open));
     }
