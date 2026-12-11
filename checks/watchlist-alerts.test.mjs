@@ -12,3 +12,19 @@ edit('AAPL',110,'above',false);assert.equal(api.check({AAPL:{p:150,t:now}}).leng
 api.open('AAPL',123);body.flatten().find(x=>x.textContent==='Remove alert').onclick();assert(!JSON.parse(data.get(key)).some(x=>x.symbol==='AAPL'));assert.equal(api.open('<bad>',0),false);
 edit('TEST',140,'above');const set=storage.setItem;storage.setItem=()=>{throw Error('QuotaExceeded')};assert.equal(api.check({TEST:{p:141,t:now}}).length,0);edit('TEST',150,'above');assert.equal(JSON.parse(data.get(key)).find(a=>a.symbol==='TEST').threshold,140);assert.ok(body.flatten().some(x=>x.textContent?.includes('Could not save')));storage.setItem=set;assert.equal(api.check({TEST:{p:141,t:now}}).length,1);
 console.log('Price alerts: accessible dialog, two directions, threshold equality, invalid quotes, local persistence, one-shot across reload, disable/rearm/remove verified.');
+{
+ const panel=new Node('section'),handle=api.mountManager(panel),details=panel.ch[0];
+ details.open=true;details.ontoggle();
+ const editor=panel.flatten().find(n=>n.attrs['aria-label']==='Edit TEST price alert');
+ assert.ok(editor,'global list includes one-shot rules after firing');editor.onclick();
+ body.flatten().find(x=>x.textContent==='Remove alert').onclick();
+ assert(!JSON.parse(data.get(key)).some(x=>x.symbol==='TEST'));
+ assert(!panel.flatten().some(x=>x.attrs['aria-label']==='Edit TEST price alert'));
+ handle.dispose();
+}
+{
+ const before=data.get(key),malformed='{"version":9}';data.set(key,malformed);
+ assert.equal(api.check({TEST:{p:150,t:now}}).length,0);edit('NEW',100,'above');
+ assert.equal(data.get(key),malformed,'unknown alert data must not be overwritten');
+ data.set(key,before);
+}

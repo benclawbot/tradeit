@@ -22,9 +22,10 @@
     syncingCrosshair: false,
     quotes: {},      // sym → {p, chg, t} — cotation du jour (favoris)
     sideSort: { key: "code", dir: 1 },   // tri du panneau Favoris (1 = asc)
-    sideCollapsed: false,
-    toolsCollapsed: false,               // menu outils de dessin (gauche)
-    valueCache: {},                      // SYM → fichier valeur (drawings/<SYM>.json)
+    preferredView: "1", // A compact viewport may temporarily display one of two panes.
+    sideCollapsed: true,
+    toolsCollapsed: true,               // menu outils de dessin (gauche)
+    valueCache: Object.create(null),                      // SYM → fichier valeur (drawings/<SYM>.json)
     watchlists: [[], [], []],
     watchNames: ["Watchlist 1","Watchlist 2","Watchlist 3"],
     watchMeta: [null, null, null],
@@ -98,7 +99,7 @@
   function stamp() {
     const d = new Date();
     const p = n => String(n).padStart(2, "0");
-    $("#src").textContent = "TradeIt v1.1 · updated " +
+    $("#src").textContent = "TradeIt v1.2 · updated " +
       p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
   }
 
@@ -537,6 +538,8 @@
     const btn = document.createElement("button");
     btn.className = "ind-dd-btn";
     btn.title = "Indicators — show/hide in this pane";
+    btn.setAttribute("aria-label","Indicators, pane " + id);
+    btn.setAttribute("aria-expanded","false");
     const caret = document.createElement("span");
     caret.className = "ind-dd-caret";
     caret.textContent = "▾";
@@ -567,6 +570,7 @@
       if (willOpen) {
         list.classList.remove("hidden");
         btn.classList.add("open");
+        btn.setAttribute("aria-expanded","true");
       }
     });
     // (les outils de dessin sont dans le menu GAUCHE global — #toolsmenu)
@@ -916,7 +920,7 @@
   function updateIndicatorLegend(id) {
     const p = state.panes[id], n = p.indicators.size;
     const button = p.legend.querySelector("button");
-    p.legend.hidden = n === 0 || Boolean(p.fallback);
+    p.legend.hidden = n === 0 || Boolean(p.fallback || p.issue);
     p.legend.classList.toggle("is-collapsed", Boolean(p.legendCollapsed));
     button.setAttribute("aria-expanded", String(!p.legendCollapsed));
     button.setAttribute("aria-label", (p.legendCollapsed ? "Expand" : "Collapse") + " indicator labels (" + n + ")");
@@ -1067,6 +1071,7 @@
     const p = state.panes[id];
     const tf = $("#tf" + id);
     const list = tfList(id);
+    p.interval = TD.marketInterval(p.cls,p.interval);
     if (!list.includes(p.interval)) p.interval = "1d";   // layout ancien → D
     tf.innerHTML = "";
     list.forEach(t => {
@@ -1113,10 +1118,12 @@
       if (p.dd) {
         p.dd.list.classList.add("hidden");
         p.dd.btn.classList.remove("open");
+        p.dd.btn.setAttribute("aria-expanded","false");
       }
       if (p.dtypeDD) {
         p.dtypeDD.list.classList.add("hidden");
         p.dtypeDD.btn.classList.remove("open");
+        p.dtypeDD.btn.setAttribute("aria-expanded","false");
       }
     });
   }
@@ -1132,8 +1139,7 @@
     // l'axe à ±0,05 et aplatissait la courbe. On prend au moins une décimale
     // de plus que la précision de prix du symbole.
     const p = state.panes[id];
-    const digits = p && (TD.isForex(p.sym, p.cls) ? 5
-      : /^[A-Z]{3,6}BTC$/.test(p.sym || "") ? 4 : 2);
+    const digits = p?.priceDigits ?? window.TradeItChartFeed.priceDigits(p?.chart?.getDataList()?.at(-1)?.close,p?.cls);
     const precision = Math.max(Number.isFinite(cfg.precision) ? cfg.precision : 2,
       digits + 1);
     return {
@@ -1444,7 +1450,10 @@
     const b = $("#btn-view");
     if (!b) return;
     b.textContent = state.view === "1" ? "+" : "−";
-    b.title = state.view === "1" ? "Show 2 charts" : "Show 1 chart";
+    b.title = b.disabled ? "Two charts need more space. Enlarge the window or close a panel."
+      : state.view === "1" ? "Show 2 charts" : "Show 1 chart";
+    b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-expanded",String(state.view==="2"));
   }
 
   /** Deux panneaux sur le même symbole (timeframes indépendants). */
@@ -1452,9 +1461,11 @@
     const b = $("#btn-sync");
     if (!b) return;
     b.classList.toggle("on", state.sameSym);
+    b.setAttribute("aria-pressed", String(state.sameSym));
     b.title = state.sameSym
       ? "Same symbol on both charts — click to unlink"
       : "Same symbol on both charts — sync crosshairs";
+    b.setAttribute("aria-label", state.sameSym ? "Unlink charts" : "Sync charts");
   }
 
   function copySymbolTo(id, src) {
@@ -1536,17 +1547,29 @@
     });
   }
 
-  function setView(v) {
-    const view = (v === "2") ? "2" : "1";
+  // A split is a layout preference, not a guarantee that two charts fit.
+  // Measure only the usable pane rectangle, after insets, docks and replay.
+  function fitChartLayout() {
+    const panes = $(".panes");
+    if (!panes.clientWidth || !panes.clientHeight) return; // Portfolio is open
+    const split = viewport.split(panes.clientWidth, panes.clientHeight);
+    const view = state.preferredView === "2" && split ? "2" : "1";
+    panes.classList.toggle("stacked", split === "rows");
+    $("#btn-view").disabled = !split;
+    $("#btn-sync").disabled = !split && !state.sameSym;
     $("#paneB").classList.toggle("hidden", view === "1");
-    $("#results").classList.add("hidden");   // dropdown de recherche fermé (layout changé)
-    if (state.view === view) { updateViewButton(); resizeVisibleCharts(); return; }
+    $("#paneB").inert = view === "1";
+    const changed = state.view !== view;
     state.view = view;
     updateViewButton();
-    // A change de largeur ; B vient d'être révélé (son chart a pu être
-    // initialisé masqué) → redimensionne les charts visibles seulement.
+    if (changed && view === "1" && TDRAW.getFocus() === "B") TDRAW.focus("A");
+    if (changed) renderWatchlist(true);
     resizeVisibleCharts();
-    renderWatchlist(true);
+  }
+  function setView(v) {
+    state.preferredView = v === "2" ? "2" : "1";
+    $("#results").classList.add("hidden");
+    fitChartLayout();
     saveLayoutSoon();
   }
 
@@ -1569,6 +1592,7 @@
     if (b) {
       b.textContent = SCALE_LABEL[value];   // le mode actif, pas la prochaine action
       b.title = SCALE_TITLE[value];
+      b.setAttribute("aria-label", b.title + ", pane " + id);
     }
     saveLayoutSoon();
   }
@@ -1596,6 +1620,7 @@
     const list = $("#dtype-list" + id);
     if (!btn || !list) return;
     const p = state.panes[id];
+    btn.setAttribute("aria-expanded","false");
     if (p) p.dtypeDD = { btn, list };
     DTYPES.forEach(type => {
       const b = document.createElement("button");
@@ -1620,6 +1645,7 @@
       if (willOpen) {
         list.classList.remove("hidden");
         btn.classList.add("open");
+        btn.setAttribute("aria-expanded","true");
       }
     });
   }
@@ -1664,14 +1690,10 @@
     lockRangeZoom(id);
   }
 
-  /** Précision d'affichage : KLineChart utilise 2 décimales par défaut,
-      trop peu pour une paire cotée en BTC (~0,028). On passe à 4 décimales
-      (+2) pour ETHBTC/LTCBTC/XRPBTC ; volume inchangé. */
-  function applyPricePrecision(id, sym) {
-    const cls = state.panes[id] && state.panes[id].cls;
-    const digits = TD.isForex(sym, cls) ? 5
-      : /^[A-Z]{3,6}BTC$/.test(sym || "") ? 4 : 2;
-    state.panes[id].chart.setPriceVolumePrecision(digits, 1);
+  function applyPricePrecision(id, sym, close) {
+    const p=state.panes[id], market=TD.isForex(sym,p.cls)?"forex":p.cls;
+    p.priceDigits=window.TradeItChartFeed.priceDigits(close,market);
+    p.chart.setPriceVolumePrecision(p.priceDigits,1);
   }
   function cryptoCurrency(sym) {
     const pair=(sym || "").split(":").at(-1);
@@ -1688,7 +1710,10 @@
     const p = state.panes[id];
     if (p.sym === sym && p.cls === cls) { loadPane(id); return; }
     p.fallback?.remove(); p.fallback=null;
-    if (p.sym && p.sym!==sym) { TDRAW.cancel(id); p.chart.clearData(); p.meta=null; }
+    if (p.sym && p.sym!==sym) {
+      p.drawingSymbol=null; p.drawingBaseline=null; p.drawingSyncPending=false;
+      TDRAW.cancel(id); TDRAW.apply(p.chart,[],id); p.chart.clearData(); p.meta=null;
+    }
     p.sym = sym;
     p.cls = cls || (TD.isCrypto(sym) ? "crypto" : TD.isIndex(sym) ? "index"
       : TD.isForex(sym) ? "forex" : "stock");
@@ -1719,8 +1744,36 @@
     TDRAW.focus(pid);
   }
 
+  function syncChartTools(id) {
+    const p=state.panes[id], blocked=!!(p.issue||p.fallback);
+    // Keep symbol/timeframe and data settings available to get back to a
+    // native feed; other controls only act on the now-hidden local chart.
+    $("#pane"+id).classList.toggle("no-native-chart",blocked);
+    p.el.inert=blocked;
+    if(blocked){
+      TDRAW.cancel(id);
+      if(TDRAW.getFocus()===id)TDRAW.hideStylePopup();
+    }
+    TDRAW.refreshAvailability();
+    updateIndicatorLegend(id);
+    scheduleGeometry();
+  }
+  function showChartIssue(id,message) {
+    const p=state.panes[id];
+    p.fallback?.remove();p.fallback=null;
+    p.issue?.remove();
+    const box=document.createElement("div"),text=document.createElement("span"),retry=document.createElement("button");
+    box.className="chart-feed-issue";
+    text.setAttribute("role","status");text.textContent=message;
+    retry.type="button";retry.textContent="Retry chart";
+    retry.onclick=()=>{ if(!p.loading)loadPane(id); };
+    box.append(text,retry);
+    p.el.parentElement.append(box);p.issue=box;
+    syncChartTools(id);
+  }
+
   function stockWidget(p) {
-    const sym=p.sym;
+    const sym=TD.isCrypto(p.sym,p.cls)?TD.mapCrypto(p.sym):p.sym;
     if (navigator.onLine===false || (!sym.includes(":") && (TD.isCrypto(sym,p.cls)||TD.isForex(sym,p.cls)))) return false;
     const cfg=window.TradeItStockWidget?.config(sym,p.interval,document.documentElement.classList.contains("theme-light"));
     if(!cfg)return false;
@@ -1735,7 +1788,7 @@
     const bar=document.createElement("div");
     const link=document.createElement("a"); link.href=cfg.link; link.target="_blank"; link.rel="noopener noreferrer"; link.textContent="Open chart on TradingView";
     const btn=document.createElement("button"); btn.type="button"; btn.textContent="Data settings";
-    btn.title="Set a data key for TradeIt’s native stock tools";
+    btn.title="Review data sources for this chart";
     btn.onclick=()=>document.getElementById("btn-data-settings")?.click();
     bar.append(link,btn);box.append(frame,bar);p.el.parentElement.append(box);p.fallback=box;return true;
   }
@@ -1756,6 +1809,8 @@
     const p = state.panes[id];
     if (!p.sym) return;
     const { sym, cls, interval } = p;
+    if(p.issue){p.issue.remove();p.issue=null;syncChartTools(id);}
+    if(!p.fallback&&p.el.inert)syncChartTools(id);
     const forex = TD.isForex(sym,cls), crypto = TD.isCrypto(sym,cls);
     document.dispatchEvent(new CustomEvent("tradeit:replay-feed", {detail:{paneId:id}}));
     if(replayTarget?.pane===p){researchReplay(null);document.dispatchEvent(new Event("tradeit:replay-invalidated"));}
@@ -1771,14 +1826,17 @@
     if (feed.kind === "unavailable") {
       p.loading=false;
       if (((!crypto && !forex) || sym.includes(":")) && stockWidget(p)) {
-        updateIndicatorLegend(id);
-        setPriceContext(id,null,"TradingView widget · price time unknown");
-        setPaneStatus(id,"TradingView fallback · native drawings unavailable");
+        syncChartTools(id);
+        setPriceContext(id,null,"Use TradingView’s toolbar · price time unknown");
+        setPaneStatus(id,"TradingView chart");
         return;
       }
-      const message = sym.includes(":") ? "No chart history for this exact venue and interval." : forex ? "No reference rates for this market or interval."
-        : "Market data unavailable. Check your connection and try Refresh.";
+      const message = navigator.onLine===false ? "You’re offline. Reconnect to load this chart."
+        : sym.includes(":") ? "No history for this venue and interval. Try another timeframe."
+        : forex ? "No ECB reference rates for this pair and interval."
+        : "No market data for this symbol and interval. Check your connection or try another timeframe.";
       p.chart.clearData();p.meta=null;
+      showChartIssue(id,message);
       setPriceContext(id,null,"Price unavailable · source and time unknown");
       setPaneStatus(id,message,"err");
       msg(message,"err");
@@ -1786,10 +1844,11 @@
     }
 
     try {
-      if (p.fallback) {p.fallback.remove(); p.fallback = null; updateIndicatorLegend(id);}
+      if (p.fallback) {p.fallback.remove(); p.fallback = null; syncChartTools(id);}
       const { meta, bars } = feed.value;
       p.meta = meta;
       if (meta.currency) { p.currency=meta.currency; updatePaneHead(id); }
+      applyPricePrecision(id,sym,bars.at(-1)?.close);
       p.chart.applyNewData(bars);
       p.nativeResearchKey=sym+"|"+interval;
       if (p.dtype) setChartType(id, p.dtype, true);
@@ -1808,46 +1867,61 @@
       try { await loadDrawings(id); }
       catch { if (feed.current()) msg("The chart loaded, but its saved drawings could not be loaded.","warn"); }
     } catch {
-      if (feed.current()){setPriceContext(id,null,"Price unavailable");setPaneStatus(id,"Could not display this chart","err");}
+      if (feed.current()){
+        p.nativeResearchKey=null;
+        setPriceContext(id,null,"Price unavailable");setPaneStatus(id,"Could not display this chart","err");
+        showChartIssue(id,"This chart could not be displayed. Retry or choose another timeframe.");
+      }
     } finally {
       if (feed.current()) {p.loading = false;refreshPositionLine(p);}
     }
   }
 
-  async function loadDrawings(id) {
-    const p = state.panes[id];
-    if (!p.sym) return;
-    const key = p.sym + "|" + p.interval;
-    // Fichier valeur du symbole (cache mémoire → pas de re-fetch au
-    // changement de TF). Premier chargement : fichier nouveau, sinon
-    // migration depuis les anciens <SYM>__<TF>.json.
-    let vf = state.valueCache[p.sym];
-    if (!vf) {
-      vf = await TD.loadValueFile(p.sym);
-      if (!vf) vf = await TD.migrateValueFile(p.sym, p.cls);
-      state.valueCache[p.sym] = vf;
-    }
-    // Dessins PARTAGÉS entre tous les TF (choix 12/11/2026) : clé « * ».
-    // Migration des fichiers legacy (dessins par <TF>) → « * » à la
-    // première lecture, puis réécriture du fichier.
-    if (vf && vf.tf) {
-      const realKeys = Object.keys(vf.tf).filter(k => k !== "*");
-      if (!vf.tf["*"] && realKeys.some(k => (vf.tf[k] || []).length > 0)) {
-        const merged = [];
-        const seen = new Set();
-        realKeys.forEach(k => (vf.tf[k] || []).forEach(d => {
-          if (d && d.id && !seen.has(d.id)) { seen.add(d.id); merged.push(d); }
-        }));
+  // Read/migrate a symbol once, even if linked panes finish loading together.
+  // Always cache under the captured symbol, never the pane's later selection.
+  const drawingLoads = new Map();
+  async function drawingFile(sym, cls) {
+    if (state.valueCache[sym]) return state.valueCache[sym];
+    if (drawingLoads.has(sym)) return drawingLoads.get(sym);
+    const task = (async () => {
+      const vf = await TD.loadValueFile(sym) ?? await TD.migrateValueFile(sym, cls);
+      if (vf?.symbol !== sym || !vf.tf || typeof vf.tf !== "object" ||
+          Array.isArray(vf.tf) || !Object.values(vf.tf).every(Array.isArray))
+        throw Error("Unrecognized drawings file. Nothing was overwritten.");
+      if (!vf.tf["*"] && Object.values(vf.tf).some(a => a.length)) {
+        const seen = new Set(), merged = [];
+        for (const d of Object.values(vf.tf).flat()) {
+          if (d?.id && !seen.has(d.id)) { seen.add(d.id); merged.push(d); }
+        }
         vf.tf = { "*": merged };
-        TD.saveValueFile(p.sym, vf).catch(() => null);
+        await saveWorkspace("drawings/"+sym+".json", JSON.stringify(vf)).catch(()=>null);
       }
-    }
-    // Garde : symbole ou TF changé pendant le fetch → le chart a déjà
-    // été (re)chargé, on ne l'écrase pas avec les dessins d'avant.
-    if (p.sym + "|" + p.interval !== key) return;
-    const arr = ((vf && vf.tf) || {})["*"] || [];
-    TDRAW.apply(p.chart, arr, id);
+      return state.valueCache[sym] = vf;
+    })();
+    drawingLoads.set(sym, task);
+    try { return await task; } finally { drawingLoads.delete(sym); }
   }
+  function displayDrawings(id, vf) {
+    const p = state.panes[id];
+    TDRAW.apply(p.chart, vf.tf["*"] || [], id);
+    p.drawingBaseline = TDRAW.serialize(p.chart, true);
+    p.drawingSymbol = vf.symbol;
+    p.drawingSyncPending = false;
+  }
+  async function loadDrawings(id) {
+    const p = state.panes[id], {sym,cls,interval} = p;
+    if (!sym) return;
+    const vf = await drawingFile(sym, cls);
+    if (p.sym !== sym || p.interval !== interval || p.fallback ||
+        p.nativeResearchKey !== sym+"|"+interval) return;
+    displayDrawings(id, vf);
+  }
+  window.TD.syncDrawings = function(id) {
+    const p = state.panes[id];
+    if (!p?.drawingSyncPending || p.drawingSymbol !== p.sym || p.fallback ||
+        TDRAW.st(id).inDrawing || p.chart.getChartStore().getOverlayStore().getPressedInstanceInfo?.()?.instance) return;
+    displayDrawings(id, state.valueCache[p.sym]);
+  };
 
   // ── persistance ───────────────────────────────────────────────
   let wlTimer = null, layoutTimer = null;
@@ -1873,18 +1947,33 @@
       throw error;
     }
   }
+  async function workspaceSnapshot(portable=false) {
+    // Settings can be opened immediately after a layout or preference change.
+    // Finish those debounced writes before capturing or previewing a backup.
+    const writes=[];
+    if(layoutTimer){clearTimeout(layoutTimer);layoutTimer=null;writes.push(saveLayoutNow());}
+    if(prefsTimer){clearTimeout(prefsTimer);prefsTimer=null;writes.push(saveWorkspace("prefs.json",JSON.stringify(TDRAW.getPrefs())).catch(()=>null));}
+    await Promise.all(writes);
+    const doc=await TD.exportWorkspace({portable});
+    if(portable && !doc.files["watchlist.json"] && !watchReadError && !doc.unsavedDrafts?.["watchlist.json"]){
+      // Include an untouched initial list without forcing a write on startup.
+      doc.files["watchlist.json"]=JSON.parse(JSON.stringify(watchCollection()));
+    }
+    return doc;
+  }
   async function exportWorkspace() {
     const b=$("#workspace-export"), status=$("#workspace-export-result");
     b.disabled=true;status.textContent="";
     try {
-      const backup=await TD.exportWorkspace();
-      const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}));
+      const backup=await workspaceSnapshot(true);
+      const text=window.TradeItWorkspaceRestore.encode(backup);
+      const url=URL.createObjectURL(new Blob([text],{type:"application/json"}));
       const a=document.createElement("a");
       a.href=url;a.download="TradeIt-backup-"+new Date().toISOString().slice(0,10)+".json";
       document.body.append(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),3000);
-      status.textContent="Workspace backup prepared. API keys are not included.";
-    } catch {status.textContent="Could not export the workspace. Your saved data was not changed.";}
+      status.textContent="Workspace file checked and prepared. Keep it private. Export Portfolio separately.";
+    } catch(error) {status.textContent="No backup created. "+(error.message || "Could not export the workspace.")+" Your saved data was not changed.";}
     finally {b.disabled=false;}
   }
 
@@ -1957,13 +2046,14 @@
   function savePrefsSoon() {
     if (prefsTimer) clearTimeout(prefsTimer);
     prefsTimer = setTimeout(async () => {
+      prefsTimer=null;
       await saveWorkspace("prefs.json",JSON.stringify(TDRAW.getPrefs(),null,2)).catch(()=>null);
     }, 600);
   }
 
   function saveLayoutSoon() {
     if (layoutTimer) clearTimeout(layoutTimer);
-    layoutTimer = setTimeout(saveLayoutNow, 800);
+    layoutTimer = setTimeout(()=>{layoutTimer=null;void saveLayoutNow();}, 800);
   }
   async function saveLayoutNow() {
     const content = JSON.stringify({
@@ -1975,23 +2065,34 @@
                  styles: Object.keys(p.indStyles || {}).length ? p.indStyles : undefined };
       }),
       auto: state.auto,
-      view: state.view,
+      view: state.preferredView,
       sameSym: state.sameSym
     }, null, 2);
     await saveWorkspace("layout.json", content).catch(() => null);
   }
 
-  /** Dessins → fichier valeur du symbole (UN FICHIER PAR SYMBOLE :
-      dessins PARTAGÉS entre tous les TF, clé « * », + notes),
-      écriture IMMÉDIATE sur 8805. */
   window.TD.saveDrawingsNow = async function(paneId) {
-    const p = state.panes[paneId];
-    if (!p || !p.sym) return;
-    const arr = TDRAW.serialize(p.chart);
-    const vf = state.valueCache[p.sym]
-      || (state.valueCache[p.sym] = TD.emptyValueFile(p.sym));
-    vf.tf = { "*": arr };
-    await saveWorkspace("drawings/"+p.sym+".json",JSON.stringify(vf)).catch(()=>null);
+    const p=state.panes[paneId];
+    if (!p?.sym || p.drawingSymbol !== p.sym || p.fallback || !p.drawingBaseline) return false;
+    const sym=p.sym, vf=state.valueCache[sym];
+    let current;
+    try { current=TDRAW.serialize(p.chart, true); }
+    catch (error) { msg(error.message || "Could not save these drawings.", "warn"); return false; }
+    const old=vf.tf["*"] || [], next=TDRAW.mergeChanges(old,p.drawingBaseline,current);
+    p.drawingBaseline=current;
+    if (JSON.stringify(old) === JSON.stringify(next)) {
+      TD.syncDrawings(paneId);
+      return true;
+    }
+    vf.tf={"*":next};
+    // Commit the complete, immutable snapshot before yielding to another edit.
+    const saved=saveWorkspace("drawings/"+sym+".json",JSON.stringify(vf)).catch(()=>null);
+    for (const [id,other] of Object.entries(state.panes)) {
+      if (other.sym !== sym || other.drawingSymbol !== sym || other.fallback) continue;
+      if (id !== paneId) other.drawingSyncPending=true;
+      TD.syncDrawings(id);
+    }
+    return !!(await saved);
   };
 
   // ── thème clair/sombre des charts (les couleurs DOM sont dans styles.css)
@@ -2073,7 +2174,7 @@
   // ── recherche ─────────────────────────────────────────────────
   let searchTimer = null;
   let watchAdd = null;
-  const watchPhone = matchMedia("(max-width:760px), (max-width:950px) and (max-height:500px) and (pointer:coarse)");
+  const viewport = window.TradeItViewport, watchPhone = viewport.phone;
   function beginWatchAdd(after=null) {
     watchAdd={after:typeof after==="string"?after:null,list:state.wlActive,reopen:watchPhone.matches&&!state.sideCollapsed};
     if(watchAdd.reopen)setSide(false);
@@ -2104,9 +2205,12 @@
   function openTickerChart(sym, name, cls) {
     dismissTickerSearch();
     searchEl().blur(); // Dismiss the phone's onscreen keyboard as well.
+    if (!$("#portfolio-view").hidden && !document.dispatchEvent(
+      new CustomEvent("tradeit:portfolio-view",{detail:{open:false},cancelable:true})
+    )) return;
     showValue(sym, name, cls);
     if (!watchPhone.matches) {
-      const overlay = matchMedia("(max-width:900px)").matches;
+      const overlay = viewport.overlay();
       if ((overlay || $("#side").dataset.floating === "true") && !state.sideCollapsed) setSide(false);
       if (overlay && !state.toolsCollapsed) setToolsMenu(false);
     }
@@ -2227,7 +2331,7 @@
       searchTimer = setTimeout(() => doSearch(q, box), 300);
     });
     input.addEventListener("keydown", e => {
-      if (e.key === "Escape") { dismissTickerSearch(); if(watchAdd)finishWatchAdd(true); input.blur(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismissTickerSearch(); if(watchAdd)finishWatchAdd(true); input.blur(); }
       if (e.key === "Enter") {
         e.preventDefault();   // pas de <div>/<br> inséré dans le contenteditable
         const q=searchText();if(!q)return;
@@ -2250,10 +2354,8 @@
   }
 
   // ── favoris (panneau droit, cotations du jour) ────────────────
-  function fmtPrice(v) {
-    if (v == null) return "…";
-    return Number(v).toLocaleString("fr-FR",
-      { minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 5 : 2 });
+  function fmtPrice(v,market) {
+    return v==null?"…":window.TradeItChartFeed.formatPrice(v,market,"fr-FR",true);
   }
 
   function fmtChg(c) {
@@ -2264,16 +2366,13 @@
 
   /** Variation ABSOLUE (en prix) déduite de p et de la variation 1j chg :
       clôture précédente = p / (1 + chg), donc delta = p × chg / (1 + chg). */
-  function fmtDelta(q) {
+  function fmtDelta(q,market) {
     if (!q || q.p == null || q.chg == null) return "";
     const p = Number(q.p), c = Number(q.chg);
     if (!isFinite(p) || !isFinite(c) || (1 + c) === 0) return "";
     const d = p - p / (1 + c);
     if (!isFinite(d)) return "";
-    const opt = Math.abs(d) < 1
-      ? { minimumFractionDigits: 0, maximumFractionDigits: 4 }
-      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-    return (d >= 0 ? "+" : "") + d.toLocaleString("fr-FR", opt);
+    return (d >= 0 ? "+" : "") + fmtPrice(d,market);
   }
 
   const watchQuotes=window.TradeItWatchlistQuotes.create({load:(...args)=>TD.loadQuotes(...args)});
@@ -2497,6 +2596,8 @@
     });
     const ul = $("#wl-list");
     const previousScroll=ul.scrollTop;
+    const focusedRow = document.activeElement?.closest?.("#wl-list .wl-row")?.dataset.id;
+    const focusedAction = document.activeElement?.classList.contains("wl-row-options");
     ul.innerHTML = "";
     // Symbole du panneau focalisé + symboles visibles dans les autres panneaux.
     const focusSym = state.panes[TDRAW.getFocus()] && state.panes[TDRAW.getFocus()].sym;
@@ -2519,12 +2620,24 @@
       const flag=meta.flags?.[w.id];
       if (flag) li.dataset.flag=flag;
       li.tabIndex = 0;
+      li.setAttribute("aria-describedby","wl-key-help");
+      li.setAttribute("aria-keyshortcuts","Enter Space Alt+ArrowUp Alt+ArrowDown");
       li.addEventListener("keydown", e => {
         if (e.target !== li) return;
         if (e.key==="ContextMenu" || e.shiftKey&&e.key==="F10") {e.preventDefault();showWatchRowMenu(w.id);return;}
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (!e.repeat) openTickerChart(w.id, w.name, w.cls);
+          return;
+        }
         if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
         e.preventDefault();
-        moveWatchlist(w.id, e.key === "ArrowUp" ? -1 : 1);
+        const delta = e.key === "ArrowUp" ? -1 : 1;
+        if (e.altKey) moveWatchlist(w.id, delta);
+        else {
+          const rows = [...ul.querySelectorAll(".wl-row")];
+          rows[rows.indexOf(li)+delta]?.focus();
+        }
       });
       const box = document.createElement("div");
       box.className = "wl-symbox";
@@ -2551,11 +2664,15 @@
       });
       const pr = document.createElement("span");
       pr.className = "wl-price";
-      pr.textContent = fmtPrice(q ? q.p : null);
-      if (q) pr.title = (q.source || "Market quote") + " · " + (q.t ? "as of " + TD.tsFr(q.t) : "provider time unavailable");
+      pr.textContent = fmtPrice(q?.p,w.cls);
+      if(q){
+        const amount=window.TradeItChartFeed.formatPrice(q.p,w.cls,"fr-FR");
+        pr.title = amount+(q.currency?" "+q.currency:"")+" · "+window.TradeItChartFeed.quoteDetails(q);
+        pr.setAttribute("aria-label",pr.title);
+      }
       const ds = document.createElement("span");
       ds.className = "wl-delta" + (q && q.chg != null ? (q.chg >= 0 ? " up" : " down") : "");
-      ds.textContent = fmtDelta(q) || "—";
+      ds.textContent = fmtDelta(q,w.cls) || "—";
       const ch = document.createElement("span");
       ch.className = "wl-chg" + (q && q.chg != null ? (q.chg >= 0 ? " up" : " down") : "");
       ch.textContent = fmtChg(q ? q.chg : null);
@@ -2606,6 +2723,10 @@
       sortWatchlist(g.tickers).forEach(w=>renderTicker(w,g.id));
     }
     ul.scrollTop=previousScroll;
+    if (focusedRow && !state.sideCollapsed) {
+      const row=[...ul.querySelectorAll(".wl-row")].find(item=>item.dataset.id===focusedRow);
+      (focusedAction?row?.querySelector(".wl-row-options"):row)?.focus({preventScroll:true});
+    }
     if(!state.watchlist.length&&!sectioned){
       const li=document.createElement("li"); li.className="wl-empty";li.textContent="No tickers yet. Use Add ticker to start this list.";ul.append(li);
     }
@@ -2859,22 +2980,32 @@
     menu.show();
   }
 
-  let renameIndex=-1;
+  let renameIndex=-1, creatingWatch=false;
   function dismissWatchRename(focus=false) {
-    renameIndex=-1;
+    const opener=creatingWatch?"#wl-create":"#wl-rename";
+    creatingWatch=false;renameIndex=-1;
+    $("#wl-create").setAttribute("aria-expanded","false");
     $("#wl-rename-form").hidden=true;
     $("#wl-rename").setAttribute("aria-expanded","false");
-    if(focus && !state.sideCollapsed)$("#wl-rename").focus({preventScroll:true});
+    if(focus && !state.sideCollapsed)$(opener).focus({preventScroll:true});
   }
   function bindWatchlistRename() {
     const trigger=$("#wl-rename"), form=$("#wl-rename-form"), input=$("#wl-name-input");
     const note=$("#wl-name-feedback"), save=form.querySelector('button[type="submit"]'), cancel=$("#wl-rename-cancel");
-    trigger.onclick=()=>{
-      if (!form.hidden) {dismissWatchRename(true);return;}
-      renameIndex=state.wlActive;
-      input.value=state.watchNames[renameIndex]||"";note.textContent="";
-      form.hidden=false;trigger.setAttribute("aria-expanded","true");input.focus();input.select();
-    };
+    const create=$("#wl-create");
+    function showForm(isNew){
+      if(save.disabled)return;
+      if(!form.hidden && creatingWatch===isNew){dismissWatchRename(true);return;}
+      creatingWatch=isNew;renameIndex=state.wlActive;
+      input.value=isNew?"":state.watchNames[renameIndex]||"";note.textContent="";
+      form.querySelector("label").textContent=isNew?"New watchlist name":"Watchlist name";
+      cancel.setAttribute("aria-label",isNew?"Cancel new watchlist":"Cancel rename");
+      save.textContent=isNew?"Create":"Save";form.hidden=false;
+      trigger.setAttribute("aria-expanded",String(!isNew));create.setAttribute("aria-expanded",String(isNew));
+      input.focus();input.select();
+    }
+    trigger.onclick=()=>showForm(false);
+    create.onclick=()=>showForm(true);
     cancel.onclick=()=>dismissWatchRename(true);
     form.addEventListener("keydown",e=>{
       if(e.key==="Escape"&&!save.disabled){e.preventDefault();e.stopPropagation();dismissWatchRename(true);}
@@ -2884,6 +3015,14 @@
       if(save.disabled||renameIndex!==state.wlActive)return;
       const idx=renameIndex, before=state.watchNames;
       try {
+        if (creatingWatch) {
+          const next=window.TradeItWatchlistStore.create(watchCollection(),input.value,watchModel());
+          save.disabled=cancel.disabled=true;
+          await applyWatchCollection(next);
+          msg("Created "+next.listNames[next.active]+". Add a ticker to get started.");
+          if(!state.sideCollapsed)$("#wl-add").focus({preventScroll:true});
+          return;
+        }
         const next=window.TradeItWatchlistStore.renameAt(watchCollection(),idx,input.value);
         if(next.listNames[idx]===before[idx]) {dismissWatchRename(true);return;}
         save.disabled=cancel.disabled=true;
@@ -2902,13 +3041,27 @@
   }
 
   /** Replier / étendre le panneau Favoris (le chart gagne la place libérée). */
-  function setSide(open) {
+  function panelState(panel, toggle, destination, open, remember) {
+    const button = $(toggle);
+    if (!open && panel.contains(document.activeElement)) {
+      const trigger = watchPhone.matches ? $("#mob-nav [data-dest="+destination+"]") : button;
+      trigger.focus({preventScroll:true});
+    }
+    panel.inert = !open;
+    panel.classList.toggle("collapsed", !open);
+    button.classList.toggle("on", open);
+    button.setAttribute("aria-expanded", String(open));
+    // Never let an ephemeral phone sheet replace a saved desktop layout.
+    if (remember && !viewport.overlay()) {
+      try { localStorage.setItem(destination==="watch"?"tradeit.side":"tradeit.tools",open?"1":"0"); } catch {}
+    }
+  }
+  function setSide(open, remember=true) {
+    if (open && viewport.overlay() && !state.toolsCollapsed) setToolsMenu(false, false);
     state.sideCollapsed = !open;
     if(!open)dismissWatchRename();
-    $("#side").classList.toggle("collapsed", state.sideCollapsed);
+    panelState($("#side"), "#btn-wl", "watch", open, remember);
     $("#side-collapse").textContent = open ? "»" : "«";
-    $("#btn-wl").classList.toggle("on", open);
-    try { localStorage.setItem("tradeit.side", open ? "1" : "0"); } catch (e) {}
     if (open) queueVisibleQuotes();
     setTimeout(scheduleGeometry, 220);   // après la transition CSS de largeur
   }
@@ -2957,12 +3110,11 @@
     handle.addEventListener("pointercancel", end);
   }
 
-  function setToolsMenu(open) {
+  function setToolsMenu(open, remember=true) {
+    if (open && viewport.overlay() && !state.sideCollapsed) setSide(false, false);
     state.toolsCollapsed = !open;
-    $("#toolsmenu").classList.toggle("collapsed", state.toolsCollapsed);
+    panelState($("#toolsmenu"), "#btn-tools", "draw", open, remember);
     $("#tm-collapse").textContent = open ? "«" : "»";
-    $("#btn-tools").classList.toggle("on", open);
-    try { localStorage.setItem("tradeit.tools", open ? "1" : "0"); } catch (e) {}
     setTimeout(scheduleGeometry, 220);   // après la transition CSS de largeur
   }
 
@@ -3010,7 +3162,7 @@
     let index=0;
     $("#wl-delete").addEventListener("click",()=>{
       index=state.wlActive;title.textContent="Delete "+state.watchNames[index]+"?";
-      body.textContent="Only this list and its sections will be removed. Other lists and chart drawings will be kept.";
+      body.textContent="Other lists and drawings will be kept. Price alerts pause for symbols removed from every list.";
       feedback.textContent="";dialog.showModal();cancel.focus();
     });
     cancel.addEventListener("click",()=>dialog.close());
@@ -3071,6 +3223,10 @@
     const list=state.watchlists[idx];
     if(!list || !w.id)return;
     if(list.some(e=>e.id===w.id)){msg(w.id+" is already in "+state.watchNames[idx]+".");return;}
+    const max=window.TradeItWatchlistStore.MAX_TICKERS;
+    if(list.length>=max){msg("This list is full ("+max+" tickers). Create another watchlist.", "warn");return;}
+    const filtered=idx===state.wlActive && !!wlFlagFilter;
+    if(filtered) wlFlagFilter="";
     const entry={id:w.id,name:(w.name||"").slice(0,80),cls:w.cls||"stock"};
     const meta=watchMeta(idx);
     if (after && idx===state.wlActive && list.some(t=>t.id===after)) {
@@ -3087,13 +3243,21 @@
       state.foldedGroups[idx].delete("");
     }
     watchCommit(true);
-    msg(w.id+" added to "+state.watchNames[idx]+".");
+    if(idx===state.wlActive) {
+      const ul=$("#wl-list"), row=Array.from(ul.querySelectorAll(".wl-row")).find(r=>r.dataset.id===w.id);
+      if(row && ul.clientHeight) {
+        const item=row.getBoundingClientRect(), box=ul.getBoundingClientRect();
+        if(item.top<box.top || item.bottom>box.bottom) ul.scrollTop+=item.top-box.top;
+      }
+    }
+    msg(w.id+" added to "+state.watchNames[idx]+"."+(filtered?" Color filter cleared.":""));
   }
 
   // ── rafraîchissement ──────────────────────────────────────────
   function refreshAll(force=false) {
-    loadPane("A");
-    if (state.view === "2") loadPane("B");
+    // An automatic refresh must not silently replace a historical replay
+    // with today's prices. A deliberate manual refresh still exits replay.
+    for (const id of paneIds()) if (force || replayTarget?.id !== id) loadPane(id);
     refreshQuotes(force);
   }
 
@@ -3130,6 +3294,8 @@
       if (Date.now() - paramPopupOpenedAt > 150) closeParamPopup();
     });
     document.addEventListener("keydown", e => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]") ||
+          document.body.classList.contains("portfolio-open")) return;
       if (e.key === "Escape") {
         closeIndDropdowns(); closeParamPopup(); TDRAW.cancel("A"); TDRAW.cancel("B");
         TDRAW.hideStylePopup();
@@ -3207,7 +3373,15 @@
 
     // Une seule passe par frame pendant le redimensionnement de la fenêtre
     // (au lieu d'un débounce de 150 ms qui laissait le canvas étiré).
-    window.addEventListener("resize", scheduleGeometry);
+    window.addEventListener("resize", fitChartLayout);
+    if (window.ResizeObserver) {
+      const layoutObserver = new ResizeObserver(fitChartLayout);
+      layoutObserver.observe($(".panes"));
+      // The available drawing area can change even at a constant viewport,
+      // for example when an error wraps or an indicator summary appears.
+      const chartObserver = new ResizeObserver(scheduleGeometry);
+      for (const el of document.querySelectorAll(".chart-wrap")) chartObserver.observe(el);
+    }
   }
 
   // A native read-only view for research; never substitute iframe data or expose credentials.
@@ -3217,9 +3391,13 @@
     const p=state.panes[focusedResearchId()];
     if(!p)return null;
     const ready=p.nativeResearchKey===p.sym+"|"+p.interval&&!p.loading&&!p.fallback;
-    const dataset=ready?(replayTarget?.pane===p?replayTarget.original:p.chart.getDataList()):[];
+    // The unrevealed suffix belongs only to the transport. Every chart
+    // consumer, including export and studies, gets the same visible snapshot.
+    const dataset=ready?p.chart.getDataList():[];
+    const replaying=ready&&replayTarget?.pane===p;
     return {paneId:focusedResearchId(),symbol:p.sym,class:p.cls,interval:p.interval,source:ready?p.meta?.source:null,
       referenceOnly:ready&&Boolean(p.meta?.referenceOnly),currency:p.currency,
+      listing:ready?p.meta?.listing:null,replaying,
       bars:(dataset||[]).map(b=>({timestamp:b.timestamp,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})),
       trendlines:(ready?TDRAW.serialize(p.chart):[]).filter(x=>["segment","straightLine","rayLine"].includes(x.name)).map(x=>({name:x.name,points:x.points}))};
   };
@@ -3262,13 +3440,10 @@
       chart:researchChart,
       applyReplay:researchReplay,
       pickReplayStart,
-      simulationChart:()=>{
-        const c=researchChart();
-        return c&&replayTarget?.id===c.paneId?{...c,bars:replayTarget.pane.chart.getDataList().slice(),replaying:true}:c;
-      },
+      simulationChart:researchChart,
       watchlist:()=>({name:state.watchNames[state.wlActive],symbols:state.watchlist.map(w=>({...w}))}),
-      candles:(sym,cls,interval)=>TD.loadCandles(sym,cls,interval),
-      backup:()=>TD.exportWorkspace(),
+      candles:(sym,cls,interval,options)=>TD.loadCandles(sym,cls,interval,options),
+      backup:()=>workspaceSnapshot(true),
       previewTransfer:(doc,label)=>{
         if($("#research").open)$("#research").close();
         $("#btn-data-settings").click();
@@ -3299,25 +3474,29 @@
       if(open===!portfolio.hidden)return;
       if(open){
         if(!window.TradeItPortfolio?.mount)return;
+        document.dispatchEvent(new Event("tradeit:pause-replay"));
         portfolio.hidden=false;document.body.classList.add("portfolio-open");
         try{activePortfolio=window.TradeItPortfolio.mount(host,hooks);}
         catch{host.textContent="Could not open your local portfolio. Your data was not changed.";}
       }else{
+        if(activePortfolio?.canLeave?.()===false)return false;
         try{activePortfolio?.dispose?.();}catch{}
         activePortfolio=null;host.replaceChildren();portfolio.hidden=true;
         document.body.classList.remove("portfolio-open");
         // A canvas redraw while Portfolio is visible may have measured 0px.
         // Force a fresh measurement even when the revealed pane is the same size.
         for(const pane of Object.values(state.panes))pane._geomSig=null;
-        resizeVisibleCharts();refreshPositionLines();
+        fitChartLayout();refreshPositionLines();
       }
       trigger.setAttribute("aria-pressed",String(open));
     }
     trigger.disabled = !window.TradeItPortfolio?.mount;
     $("#mob-nav [data-dest=portfolio]").disabled = trigger.disabled;
     trigger.onclick=()=>openPortfolio(portfolio.hidden);
-    $("#portfolio-close").onclick=()=>{openPortfolio(false);trigger.focus();};
-    document.addEventListener("tradeit:portfolio-view",e=>openPortfolio(Boolean(e.detail?.open)));
+    $("#portfolio-close").onclick=()=>{if(openPortfolio(false)!==false)trigger.focus();};
+    document.addEventListener("tradeit:portfolio-view",e=>{
+      if(openPortfolio(Boolean(e.detail?.open))===false)e.preventDefault();
+    });
     window.TradeItResearchHub?.init(hooks);
     window.TradeItAdvancedAlerts?.start(hooks);
   }
@@ -3353,15 +3532,18 @@
     Object.keys(savedParams).forEach(key => applyParam(key, savedParams[key]));
     // Vue par défaut : 1 chart — masquer B avant le premier rendu (pas de flash).
     $("#paneB").classList.add("hidden");
+    $("#paneB").inert = true;
     initSearch();
     initWatchlist();
     initAuto();
     initGlobal();
     $("#workspace-export").addEventListener("click",exportWorkspace);
-    const workspaceRestore = window.TradeItWorkspaceRestore.bind({backup:()=>TD.exportWorkspace(), apply:c=>TD.applyWorkspaceRestore(c), current:watchCollection, done:()=>location.reload()});
+    const workspaceRestore = window.TradeItWorkspaceRestore.bind({backup:()=>workspaceSnapshot(), apply:c=>TD.applyWorkspaceRestore(c), current:watchCollection, done:()=>location.reload()});
     window.TradeItWatchlistAlerts?.start({
       loadQuotes:(stocks,crypto)=>TD.loadQuotes(stocks,crypto),
-      classify:id=>TD.isForex(id)?"forex":TD.isCrypto(id)?"crypto":"stock"
+      classify:id=>TD.isForex(id)?"forex":TD.isCrypto(id)?"crypto":"stock",
+      // Pausing rather than deleting preserves an alert across undo or re-add.
+      watchlists:()=>watchReadError?[]:state.watchlists
     });
     window.TradeItFloatingPanels?.mount(scheduleGeometry);
 
@@ -3372,14 +3554,14 @@
           !(Array.isArray(saved?.lists) && saved.lists.every(Array.isArray))) {
         throw Error("Unrecognized watchlist format");
       }
-      mountWatchCollection(window.TradeItWatchlistStore.restore(saved,DEFAULT_WATCHLIST,watchModel()));
+      mountWatchCollection(window.TradeItWatchlistStore.restore(saved,DEFAULT_WATCHLIST,watchModel(),TD.restoredClass));
     } catch {
       watchReadError = true;
       $("#wl-local-status").hidden = false;
       $("#wl-local-message").textContent = "TradeIt couldn’t read the watchlists saved on this device. It hasn’t replaced them.";
       $("#wl-local-reload").hidden = false;
       $("#wl-local-reload").onclick = () => location.reload();
-      for (const key of ["wl-switch","wl-rename","wl-add","wl-add-section","wl-import","wl-delete"]) $("#"+key).disabled = true;
+      for (const key of ["wl-switch","wl-rename","wl-create","wl-add","wl-add-section","wl-import","wl-delete"]) $("#"+key).disabled = true;
     }
     void offerEarlierWatchlists(workspaceRestore);
     // mode de tri (y compris l'ordre manuel) mémorisé entre les sessions
@@ -3395,12 +3577,21 @@
       if (sw >= 220 && sw <= window.innerWidth - 120)
         $("#side").style.setProperty("--side-w", sw + "px");
     } catch (e) {}
-    try { state.sideCollapsed = localStorage.getItem("tradeit.side") === "0"; } catch (e) {}
-    setSide(!state.sideCollapsed);
+    function restoreDocks() {
+      let side = true, tools = window.innerWidth >= 1120;
+      try {
+        side = localStorage.getItem("tradeit.side") !== "0";
+        const saved = localStorage.getItem("tradeit.tools");
+        if (saved !== null) tools = saved === "1";
+      } catch {}
+      setSide(!viewport.overlay() && side, false);
+      setToolsMenu(!viewport.overlay() && tools, false);
+      fitChartLayout();
+    }
+    restoreDocks();
+    viewport.phone.addEventListener("change", restoreDocks);
+    viewport.tablet.addEventListener("change", restoreDocks);
     refreshQuotes();
-    // menu outils (gauche) : état replié restauré
-    try { state.toolsCollapsed = localStorage.getItem("tradeit.tools") === "0"; } catch (e) {}
-    setToolsMenu(!state.toolsCollapsed);
 
     // Scripts Pine : lecture du dossier indicators/ et enregistrement des
     // indicateurs AVANT d'appliquer le layout (les noms sauvegardés doivent
@@ -3426,6 +3617,7 @@
         pane.cls = ["crypto","forex","index","etf","stock"].includes(p.cls) ? p.cls
           : state.watchlist.find(w=>w.id===p.sym)?.cls || (TD.isCrypto(p.sym) ? "crypto" : TD.isIndex(p.sym) ? "index"
           : TD.isForex(p.sym) ? "forex" : "stock");
+        pane.cls = TD.restoredClass(pane.sym,pane.cls);
         pane.name = (state.watchlist.find(w => w.id === p.sym) || {}).name || p.sym;
         pane.currency = pane.cls === "crypto" ? cryptoCurrency(p.sym) : "";
         applyPricePrecision(id, p.sym);
@@ -3453,7 +3645,7 @@
       state.auto = !!layout.auto;
       $("#chk-auto").checked = state.auto;
       if (state.auto) state.timer = setInterval(refreshAll, 15 * 60 * 1000);
-      if (layout.view === "2") setView("2");
+      if (String(layout.view) === "2") setView("2");
     } else {
       setSymbol("A", "BTCUSDT", "Bitcoin / Tether", "crypto");
       setSymbol("B", "AAPL", "Apple Inc.", "stock");

@@ -30,7 +30,9 @@ function attach(w){
    ![...doc.querySelectorAll('dialog[open]')].some(d=>d!==panel)&&
    !(key==='watch'&&shown(doc.getElementById('wl-rename-form')))&&
    !(key==='settings'&&(shown(doc.getElementById('restore-preview'))||shown(doc.getElementById('workspace-recovery-confirm'))||doc.getElementById('alpha-key')?.value))&&
-   !panel.querySelector('input:focus,textarea:focus,select:focus,[contenteditable="true"]:focus')&&!closer.disabled;
+   // The list selector receives focus when opened and is not a draft.
+   // CONTROL still rejects a swipe started directly on that selector.
+   !panel.querySelector('input:focus,textarea:focus,select:focus:not(#wl-switch),[contenteditable="true"]:focus')&&!closer.disabled;
   panel.addEventListener('touchstart',ev=>{
    track=null;if(ev.touches.length!==1||!open()||ev.defaultPrevented)return;
    const target=ev.target;if(!target?.closest||target.closest(CONTROL))return;

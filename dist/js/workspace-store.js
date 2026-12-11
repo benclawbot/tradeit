@@ -13,7 +13,41 @@ function unpack(raw){
  return j
 }
 const forbidden=/api.?key|access.?key|private.?key|secret|token|password|passwd|authorization|credential|cookie|bearer|alpha.?vantage.?key/i;
-function cleanBackup(value){return JSON.parse(JSON.stringify(value,(k,v)=>forbidden.test(k)||['__proto__','constructor','prototype'].includes(k)?undefined:v))}
+// Some legitimate symbols contain words such as TOKEN and COOKIE. Only
+// exempt exact drawing-file keys and normalized, known-symbol sidecar values.
+// Object identity binds each exception to that one map, never to nested fields.
+function portableKeyPolicy(groups){
+ const files=new WeakSet(),sidecars=new WeakMap();
+ for(const group of groups){
+   if(!group||typeof group!=='object')continue;
+   files.add(group);
+   const watch=group['watchlist.json'],model=root.TradeItWatchlistModel;
+   if(!model||!Array.isArray(watch?.grouping))continue;
+   const lists=Array.isArray(watch.lists)?watch.lists:[watch.symbols];
+   watch.grouping.forEach((item,i)=>{
+     if(!Array.isArray(lists[i]))return;
+     const normalized=model.normalize(item,lists[i]);
+     for(const field of ['byTicker','flags']){
+       if(item?.[field]&&typeof item[field]==='object'&&normalized[field])
+         sidecars.set(item[field],normalized[field]);
+     }
+   });
+ }
+ return function permitted(parent,k){
+   if(['__proto__','constructor','prototype'].includes(k))return false;
+   if(!forbidden.test(k))return true;
+   if(files.has(parent)&&allowed(k)&&k.startsWith('drawings/')){
+     const symbol=k.slice(9,-5),data=parent[k];
+     return data?.symbol===symbol || (Array.isArray(data)&&/^.+__[1-9]\d{0,3}(s|m|h|d|w|wk|mo|M)$/.test(symbol));
+   }
+   const known=sidecars.get(parent);
+   return !!known && Object.hasOwn(known,k) && known[k]===parent[k];
+ };
+}
+function cleanBackup(value,file){
+ const permitted=portableKeyPolicy([{[file]:value}]);
+ return JSON.parse(JSON.stringify(value,function(k,v){return permitted(this,k)?v:undefined}));
+}
 function open(opts={}){
  const storage=()=>opts.storage??root.localStorage;
  const locks=()=>('locks'in opts?opts.locks:root.navigator?.locks);
@@ -41,10 +75,21 @@ function open(opts={}){
     seen.set(file,{source:PREFIX,raw:next});unsaved.delete(file);return {ok:true,revision}
   })})
  }
- function backup(){return queue(()=>{const st=storage(),files=Object.create(null),drafts=Object.create(null);
+ function backup({portable=false}={}){return queue(()=>{const st=storage(),files=Object.create(null),drafts=Object.create(null);
    const collect=()=>{const names=new Set();for(let i=0;i<st.length;i++){const k=st.key(i);if(!k)continue;const prefix=k.startsWith(PREFIX)?PREFIX:k.startsWith(LEGACY)?LEGACY:null;if(!prefix)continue;const name=k.slice(prefix.length);if(allowed(name))names.add(name)}
-    for(const name of names){const {raw}=snapshot(st,name,fileKey(name));if(raw!==null)files[name]=cleanBackup(unpack(raw).data)}
-    for(const [f,s]of unsaved)drafts[f]=cleanBackup(JSON.parse(s));return {format:'tradeit.workspace.backup',version:1,exportedAt:new Date().toISOString(),files,...(unsaved.size?{unsavedDrafts:drafts}:{})}};
+    for(const name of names){const {raw}=snapshot(st,name,fileKey(name));if(raw!==null)files[name]=cleanBackup(unpack(raw).data,name)}
+    if(portable){
+      // Keep empty tombstones if they mask older per-timeframe drawing files;
+      // omit only empty records produced by merely visiting a chart.
+      const legacySymbols=new Set(Object.keys(files).filter(f=>Array.isArray(files[f]))
+        .map(f=>f.slice(0,f.lastIndexOf('__'))+'.json'));
+      for(const [name,data] of Object.entries(files)){
+        if(!name.startsWith('drawings/')||legacySymbols.has(name)||!data?.tf||
+           data.notes||!Object.keys(data).every(k=>['symbol','notes','tf'].includes(k)))continue;
+        if(Object.values(data.tf).every(items=>Array.isArray(items)&&!items.length))delete files[name];
+      }
+    }
+    for(const [f,s]of unsaved)drafts[f]=cleanBackup(JSON.parse(s),f);return {format:'tradeit.workspace.backup',version:1,exportedAt:new Date().toISOString(),files,...(unsaved.size?{unsavedDrafts:drafts}:{})}};
    // Read-only backup is also available when safe writes cannot be locked.
    if(!locks()?.request&&!indexed())return collect();return serialize(collect)
  })}
@@ -59,7 +104,7 @@ function open(opts={}){
    if(!Number.isSafeInteger(last.revision+1))throw Error('Workspace revision limit reached.');
    return {file,key,old:st.getItem(key),next:JSON.stringify({format:FORMAT,version:2,revision:last.revision+1,data:after})}
   });
-  const done=[];try{for(const x of steps){st.setItem(x.key,x.next);done.push(x)}}catch(e){for(const x of done.reverse()){if(x.old===null)st.removeItem(x.key);else st.setItem(x.key,x.old)}throw e}
+  const done=[];try{for(const x of steps){st.setItem(x.key,x.next);done.push(x);if(st.getItem(x.key)!==x.next)throw Error("Could not verify restored data. Changes were rolled back.")}}catch(e){for(const x of done.reverse()){if(x.old===null)st.removeItem(x.key);else st.setItem(x.key,x.old)}throw e}
   for(const x of steps)seen.set(x.file,{source:PREFIX,raw:x.next});return {ok:true,files:steps.length}
  }))}
  // Read-only manual recovery for an old tab's independent v1 writes. An intentionally
@@ -67,7 +112,7 @@ function open(opts={}){
  function legacyWatchlistBackup(){return queue(()=>{
    const st=storage(),f='watchlist.json',old=st.getItem(LEGACY+f),current=st.getItem(fileKey(f));
    if(old===null||current===null)return null; // absent v2: normal startup already reads v1
-   const prior=cleanBackup(unpack(old).data);
+   const prior=cleanBackup(unpack(old).data,f);
    if(!prior||typeof prior!=='object'||(!Array.isArray(prior.lists)&&!Array.isArray(prior.symbols)))return null;
    const lists=Array.isArray(prior.lists)?prior.lists:[prior.symbols];
    if(!lists.length||!lists.every(a=>Array.isArray(a)&&a.every(v=>v&&typeof v.id==='string'&&v.id.trim())))return null;
@@ -91,7 +136,7 @@ function open(opts={}){
    let previousRevision=0;
    try{previousRevision=unpack(p.current).revision||0;}catch(e){if(e.code==='WORKSPACE_FORMAT')throw e}
    const nextRevision=previousRevision+1;if(!Number.isSafeInteger(nextRevision))throw Error('Workspace revision limit reached.');
-   const recovered=cleanBackup(unpack(p.old).data),next=JSON.stringify({format:FORMAT,version:2,revision:nextRevision,data:recovered});
+   const recovered=cleanBackup(unpack(p.old).data,f),next=JSON.stringify({format:FORMAT,version:2,revision:nextRevision,data:recovered});
    const base='tradeit.recovery.preserved:watchlist.json:'+Date.now()+':';let index=0;while(st.getItem(base+index)!==null)index++;
    st.setItem(base+index,p.current);if(st.getItem(base+index)!==p.current)throw Error('Could not preserve the unreadable current copy.');
    st.setItem(k,next);if(st.getItem(k)!==next)throw fault('WORKSPACE_CONFLICT','Could not verify the recovered watchlists.');
@@ -99,5 +144,5 @@ function open(opts={}){
  }))}
  return Object.freeze({read,write,reload,backup,applyRestore,legacyWatchlistBackup,recoverInvalidLegacyWatchlist,pending:()=>Array.from(unsaved.keys())})
 }
-root.TradeItWorkspaceStore=Object.freeze({open});
+root.TradeItWorkspaceStore=Object.freeze({open,portableKeyPolicy});
 })(window);

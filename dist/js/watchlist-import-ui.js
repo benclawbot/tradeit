@@ -42,6 +42,8 @@ function open({commit}){
     if(!host.TradeItWatchlistImport?.parse)throw Error('The watchlist parser is unavailable. Reload and retry.');
     const res=host.TradeItWatchlistImport.parse(await r.file.text(),r.file.name);
     if(!Array.isArray(res?.symbols)||!res.symbols.length)throw Error('No usable tickers · '+count(res?.skipped)+' skipped.');
+    const limit=host.TradeItWatchlistStore?.MAX_TICKERS||5000;
+    if(res.symbols.length>limit)throw Error("More than "+limit+" tickers. Split this file before importing.");
     r.result=res;
    }catch(err){r.error=err?.message||'Could not read file.'}finally{r.loading=false}}));
   if(!dead)draw()

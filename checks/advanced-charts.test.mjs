@@ -17,3 +17,13 @@ class Element{
 test('disclosed research UI: mobile actions render accessible chart, check volume disclosures, place and hide a real API drawing',async()=>{let overlays=[],writes=0,definition,focused={sym:'SPY',interval:'1d',chart:{getDataList:()=>bars,createOverlay(o){overlays.push({id:'ov',...o});return 'ov'},overrideOverlay(o){Object.assign(overlays.find(x=>x.id===o.id),o)}}},bars=[b(d,10,12,8),b(2*d,11,13,9)],root=new Element('main'),page={document:{createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t)},confirm:()=>true,TD:{state:{panes:{A:focused}},saveDrawingsNow:async()=>{writes++}},TDRAW:{getFocus:()=>'A',serialize:()=>overlays},klinecharts:{registerOverlay(d){definition=d}}};page.window=page;vm.runInNewContext(src,page);
 page.TradeItAdvancedCharts.mount(root,{chart:()=>({symbol:'SPY',interval:'1d',bars}),candles:async()=>({bars})});assert.equal(root.children.filter(e=>e.tagName==='details').length,4);const button=t=>root.all().find(e=>e.tagName==='button'&&e.textContent===t);await button('Compare on one chart').onclick();assert.ok(root.all().some(e=>e.tagName==='svg'&&e.attrs.role==='img'&&e.attrs['aria-label'].includes('common base')));await button('Show volume by price').onclick();assert.ok(root.all().some(e=>e.textContent?.includes('Not bid/ask')));let fields=root.all().filter(e=>e.type==='number');fields.forEach((el,i)=>el.value=[100,95,115][i]);await button('Add risk / reward drawing').onclick();assert.equal(writes,1);assert.equal(overlays[0].name,'tradeitRiskReward');let figures=definition.createPointFigures({coordinates:[{x:1,y:5},{x:6,y:8},{x:6,y:1}],overlay:overlays[0]});assert.equal(figures.filter(o=>o.type==='rect').length,2);await button('Hide').onclick();assert.equal(overlays[0].visible,false);assert.equal(writes,2);assert.ok(root.all().some(e=>e.attrs['aria-label']==='Show Risk / reward'));
 });
+test('a later benchmark fixing cannot leak through the same bucket in replay, including existing pins',()=>{
+ const a=[b(d,10),b(2*d,20),b(3*d,30)],benchmark=[b(d,4),b(2*d+60,5),b(3*d,6)];
+ const view=a.slice(0,2);
+ assert.equal(x.comparison(view,benchmark,'ratio','1d',false).length,2);
+ assert.equal(x.comparison(view,benchmark,'ratio','1d',true).length,1);
+ let def;w.klinecharts={registerIndicator:o=>def=o};
+ const p={sym:'A',interval:'1d',chart:{createIndicator:()=>1}};
+ x.pin(p,'A','1d',x.aligned(a,benchmark,'ratio'),'ratio','B',{through:3*d,bars:benchmark});
+ assert.equal(def.calc(a)[1].a,4);assert.equal(def.calc(view)[1].a,undefined);assert.equal(def.calc(a)[1].a,4);
+});

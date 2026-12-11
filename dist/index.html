@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -13,20 +13,20 @@
 <link rel="manifest" href="./app.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<script src="js/ios-safe-area.js?build=audit15"></script>
-<link rel="stylesheet" href="css/styles.css?build=local18">
-<link rel="stylesheet" href="./css/mobile.css?build=lists17">
-<link rel="stylesheet" href="css/drawing-guide.css?build=audit15">
-<link rel="stylesheet" href="css/watchlist-import-ui.css?build=audit15">
-<link rel="stylesheet" href="css/watchlist-actions.css?build=local18">
-<link rel="stylesheet" href="css/research-hub.css?build=clean23">
-<link rel="stylesheet" href="css/research-tools.css?build=clean23">
-<link rel="stylesheet" href="css/research-simulation.css?build=clean23">
-<link rel="stylesheet" href="css/replay-transport.css?build=explore22">
-<link rel="stylesheet" href="css/advanced-charts.css?build=research19">
-<link rel="stylesheet" href="css/portfolio.css?build=ticket20">
-<link rel="stylesheet" href="css/chart-polish.css?build=research19">
-<link rel="stylesheet" href="css/swipe-dismiss.css?build=ticket20">
+<script src="js/ios-safe-area.js?build=reliable24"></script>
+<link rel="stylesheet" href="css/styles.css?build=reliable24">
+<link rel="stylesheet" href="./css/mobile.css?build=reliable24">
+<link rel="stylesheet" href="css/drawing-guide.css?build=reliable24">
+<link rel="stylesheet" href="css/watchlist-import-ui.css?build=reliable24">
+<link rel="stylesheet" href="css/watchlist-actions.css?build=reliable24">
+<link rel="stylesheet" href="css/research-hub.css?build=reliable24">
+<link rel="stylesheet" href="css/research-tools.css?build=reliable24">
+<link rel="stylesheet" href="css/research-simulation.css?build=reliable24">
+<link rel="stylesheet" href="css/replay-transport.css?build=reliable24">
+<link rel="stylesheet" href="css/advanced-charts.css?build=reliable24">
+<link rel="stylesheet" href="css/portfolio.css?build=reliable24">
+<link rel="stylesheet" href="css/chart-polish.css?build=reliable24">
+<link rel="stylesheet" href="css/swipe-dismiss.css?build=reliable24">
 </head>
 <body>
 
@@ -41,13 +41,13 @@
   <button id="pwa-install" class="install-chip" type="button">Install</button>
   <button class="mobile-only mobile-more" id="mob-more" aria-label="More chart actions" aria-controls="chart-actions" aria-expanded="false" type="button">•••</button>
   <div class="top-actions" id="chart-actions">
-    <button type="button" id="btn-view" class="vbtn" title="Show 2 charts">+</button>
-    <button type="button" id="btn-sync" class="tbtn" title="Same symbol on both charts — sync crosshairs">⧉</button>
-    <button id="btn-tools" class="tbtn" title="Drawing tools — collapse / expand panel">✎</button>
-    <button id="btn-wl" class="tbtn" title="Bookmarks — collapse / expand panel">★</button>
+    <button type="button" id="btn-view" aria-label="Show 2 charts" aria-controls="paneB" aria-expanded="false" class="vbtn" title="Show 2 charts">+</button>
+    <button type="button" id="btn-sync" aria-label="Sync charts" aria-pressed="false" class="tbtn" title="Same symbol on both charts — sync crosshairs">⧉</button>
+    <button id="btn-tools" aria-label="Drawing tools" aria-controls="toolsmenu" aria-expanded="false" class="tbtn" title="Drawing tools — collapse / expand panel">✎</button>
+    <button id="btn-wl" aria-label="Watchlist" aria-controls="side" aria-expanded="false" class="tbtn" title="Bookmarks — collapse / expand panel">★</button>
     <button id="btn-data-settings" class="tbtn" type="button" aria-label="Data settings" title="Data settings">⚙</button>
     <button type="button" id="btn-portfolio" class="tbtn research-trigger" aria-controls="portfolio-view" aria-pressed="false" disabled>Portfolio</button>
-    <button id="btn-refresh" class="tbtn" title="Refresh both charts">⟳</button>
+    <button id="btn-refresh" aria-label="Refresh charts" class="tbtn" title="Refresh both charts">⟳</button>
     <label class="auto" title="Auto refresh every 15 minutes">
       <input type="checkbox" id="chk-auto"> auto 15 min
     </label>
@@ -60,11 +60,11 @@
 </div>
 <div id="chart-replay-transport" hidden></div>
 <div class="content">
-<aside id="toolsmenu" class="toolsmenu" title="Drawing tools — width, color">
+<aside id="toolsmenu" class="toolsmenu collapsed" inert aria-label="Drawing tools" title="Drawing tools — width, color">
   <div id="tools-resize" class="tools-resize" title="Drag to resize panel"></div>
   <div class="tm-head">
     <span class="tm-title">DRAWING TOOLS</span>
-    <button id="tm-collapse" title="Collapse / expand panel">«</button>
+    <button id="tm-collapse" aria-label="Close drawing tools" title="Collapse / expand panel">«</button>
   </div>
   <div id="tm-body" class="tm-body"></div>
   <div id="tm-foot" class="tm-foot"></div>
@@ -75,10 +75,10 @@
       <button class="sym-btn" id="symA" title="Change symbol (search above)">—</button>
       <span class="sym-name" id="nameA"></span>
       <span class="tf-quick" id="tfqA"></span>
-      <select class="tf" id="tfA" title="Timeframe"></select>
+      <select class="tf" id="tfA" aria-label="Timeframe, pane A" title="Timeframe"></select>
       <span class="ind-dd" id="indA"></span>
       <div class="dtype-dd" id="ddtypeA">
-        <button type="button" class="dtype-btn" id="dtype-btnA" title="Chart display type — candles / bars / line">
+        <button type="button" class="dtype-btn" id="dtype-btnA" aria-label="Chart type, pane A" title="Chart display type — candles / bars / line">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
             <path d="M4 2v12M8.1 4.2v9M12.2 1.6v10"/>
             <rect x="2.7" y="5" width="2.6" height="4.2" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
@@ -96,7 +96,7 @@
         </select>
       </div>
       <button class="scale-btn" id="scaleA" title="Price scale: standard (click = logarithmic)">S</button>
-      <button class="auto-fill-btn" id="afA" title="Fit all candles — 20% empty on the right">
+      <button class="auto-fill-btn" id="afA" aria-label="Fit all candles, pane A" title="Fit all candles — 20% empty on the right">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/>
         </svg>
@@ -120,10 +120,10 @@
       <button class="sym-btn" id="symB" title="Change symbol (search above)">—</button>
       <span class="sym-name" id="nameB"></span>
       <span class="tf-quick" id="tfqB"></span>
-      <select class="tf" id="tfB" title="Timeframe"></select>
+      <select class="tf" id="tfB" aria-label="Timeframe, pane B" title="Timeframe"></select>
       <span class="ind-dd" id="indB"></span>
       <div class="dtype-dd" id="ddtypeB">
-        <button type="button" class="dtype-btn" id="dtype-btnB" title="Chart display type — candles / bars / line">
+        <button type="button" class="dtype-btn" id="dtype-btnB" aria-label="Chart type, pane B" title="Chart display type — candles / bars / line">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
             <path d="M4 2v12M8.1 4.2v9M12.2 1.6v10"/>
             <rect x="2.7" y="5" width="2.6" height="4.2" rx=".4" fill="currentColor" stroke="none" opacity=".85"/>
@@ -141,7 +141,7 @@
         </select>
       </div>
       <button class="scale-btn" id="scaleB" title="Price scale: standard (click = logarithmic)">S</button>
-      <button class="auto-fill-btn" id="afB" title="Fit all candles — 20% empty on the right">
+      <button class="auto-fill-btn" id="afB" aria-label="Fit all candles, pane B" title="Fit all candles — 20% empty on the right">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/>
         </svg>
@@ -161,15 +161,18 @@
   </section>
 </main>
 
-<aside id="side" class="side" title="Bookmarks — today's quotes">
+<aside id="side" class="side collapsed" inert aria-label="Watchlist" title="Bookmarks — today's quotes">
   <div id="side-resize" class="side-resize" title="Drag to resize panel"></div>
   <div class="side-head">
     <span class="side-title">WATCHLIST</span>
     <select class="wl-picker" id="wl-switch" aria-label="Select watchlist"></select>
+    <button type="button" id="wl-create" class="wl-header-action" aria-label="Create watchlist" title="Create watchlist" aria-controls="wl-rename-form" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
     <button type="button" id="wl-rename" class="wl-header-action" aria-label="Rename watchlist" title="Rename watchlist" aria-controls="wl-rename-form" aria-expanded="false">
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6 4 4M4 20l4-.7L20 7.2 16.8 4 4.7 16Z"/></svg>
     </button>
-    <button id="side-collapse" title="Collapse / expand panel">»</button>
+    <button id="side-collapse" aria-label="Close watchlist" title="Collapse / expand panel">»</button>
   </div>
   <form id="wl-rename-form" class="wl-inline-name" hidden>
     <label for="wl-name-input">Watchlist name</label>
@@ -187,7 +190,7 @@
     <button data-sort="code" class="active">Symbol <i>↑</i></button>
     <button data-sort="price">Price <i></i></button>
     <button data-sort="chg">CHG <i></i></button>
-    <button data-sort="manual" title="Manual order. Hold and drag a symbol to move it.">↕ <i></i></button>
+    <button data-sort="manual" aria-label="Manual order" title="Manual order. Hold and drag a symbol to move it.">↕ <i></i></button>
   </div>
   <div id="wl-flag-filters" class="wl-flag-filters" role="group" aria-label="Filter watchlist by color" hidden></div>
   <span id="wl-filter-status" class="wl-visually-hidden" aria-live="polite"></span>
@@ -196,6 +199,7 @@
     <button type="button" id="wl-local-reload" hidden>Try again</button>
     <button type="button" id="wl-local-review" hidden>Review local copy</button>
   </div>
+  <span id="wl-key-help" class="wl-visually-hidden">Enter or Space opens the chart. Up and Down move focus. Hold Alt with Up or Down to reorder.</span>
   <ul id="wl-list"></ul>
   <div id="wl-info" class="wl-info">
     <div id="wl-info-resize" class="wl-info-resize" title="Drag to resize symbol info"></div>
@@ -203,9 +207,9 @@
       <span class="wi-title">INFO</span>
       <a id="wi-link" class="wi-link" href="https://www.tradingview.com/"
          target="_blank" rel="noopener" title="Open on TradingView">TV ↗</a>
-      <button id="wi-collapse" type="button" title="Collapse / expand symbol info">⌄</button>
+      <button id="wi-collapse" aria-label="Toggle symbol information" aria-controls="wi-body" type="button" title="Collapse / expand symbol info">⌄</button>
     </div>
-    <div id="wi-body" class="wi-body"><div id="wi-content" class="wi-content"></div></div>
+    <div id="wi-body" class="wi-body" tabindex="0" role="region" aria-label="Symbol information"><div id="wi-content" class="wi-content"></div></div>
   </div>
   <div class="wl-foot">Watchlists and drawings are saved on this device.</div>
 </aside>
@@ -220,7 +224,7 @@
 </section>
 
 <footer class="statusbar">
-  <span id="msg"></span>
+  <span id="msg" role="status"></span>
   <span class="spacer"></span>
   <span id="src"></span>
 </footer>
@@ -250,13 +254,16 @@
   <p id="alpha-state" role="status"></p>
   <section class="workspace-settings" aria-labelledby="workspace-settings-title">
     <h3 id="workspace-settings-title">Workspace backup</h3>
-    <p class="data-note">Download your watchlists, layout, preferences and drawings as JSON. The backup excludes API keys and keeps unsaved drafts separate.</p>
+    <p class="data-note">Includes watchlists, the current chart layout, drawing preferences, drawings and notes. Unsaved drafts are kept separately in the file. Export your portfolio separately in Portfolio. Named layouts, alerts, custom studies and API keys are not included. Keep this unencrypted JSON file private.</p>
     <p id="workspace-status" role="status"></p>
     <button type="button" class="install-chip" id="workspace-export">Export workspace</button>
     <button type="button" class="install-chip" id="workspace-restore">Restore from backup…</button>
     <input id="restore-picker" hidden type="file" accept=".json,application/json">
     <div id="restore-preview" hidden>
       <p id="restore-summary" role="status"></p>
+      <label class="key-retention" id="restore-layout-choice" hidden><input type="checkbox" id="restore-layout"> Use backed-up layout instead of the current charts</label>
+      <label class="key-retention" id="restore-watch-choice" hidden><input type="checkbox" id="restore-watch"> Open restored list: <span id="restore-watch-name"></span></label>
+      <label class="key-retention" id="restore-draft-choice" hidden><input type="checkbox" id="restore-draft"> Use the backup’s unsaved drafts where available</label>
       <button id="restore-apply" type="button" class="install-chip">Merge into this device</button>
       <button id="restore-cancel" type="button" class="install-chip">Cancel preview</button>
     </div>
@@ -267,6 +274,8 @@
       <button type="button" class="install-chip" id="workspace-recover-cancel">Cancel recovery</button>
     </div>
     <p id="workspace-export-result" role="status"></p>
+    <button type="button" class="install-chip" id="workspace-persist" hidden>Request persistent storage</button>
+    <p id="workspace-persist-result" class="data-note" role="status"></p>
     <p class="data-note">Watchlists stay in this browser or installed app on this device. Use a backup to move them between browsers or devices.</p>
   </section>
 </dialog>
@@ -283,26 +292,26 @@
   <h2 id="pwa-title"></h2><p id="pwa-lead"></p><ol id="pwa-steps"></ol>
   <button id="pwa-native" class="install-chip" hidden type="button"></button>
 </dialog>
-<script src="./js/install.js?build=audit15"></script>
-<script src="js/vendor/klinecharts.min.js?build=audit15"></script>
+<script src="./js/install.js?build=reliable24"></script>
+<script src="js/vendor/klinecharts.min.js?build=reliable24"></script>
 
-<script src="js/browser-market.js?build=audit15"></script>
-<script src="js/forex-market.js?build=audit15"></script>
-<script src="js/stock-widget.js?build=audit15"></script>
-<script src="js/forex-search.js?build=audit15"></script>
-<script src="js/stock-directory.js?build=audit15"></script>
-<script src="js/stock-search.js?build=audit15"></script>
-<script src="js/key-vault.js?build=audit15"></script>
-<script src="js/workspace-store.js?build=local18"></script>
-<script src="js/data.js?build=position21"></script>
-<script src="js/data-settings.js?build=audit15"></script>
-<script src="js/pine/pine-parser.js?build=audit15"></script>
-<script src="js/pine/pine-engine.js?build=audit15"></script>
-<script src="js/pine/pine-loader.js?build=research19"></script>
-<script src="js/color-picker.js?build=audit15"></script>
-<script src="js/drawings.js?build=audit15"></script>
-<script src="js/chart-pinch.js?build=audit15"></script>
-<script src="js/chart-auto-axis.js?build=audit15"></script>
+<script src="js/browser-market.js?build=reliable24"></script>
+<script src="js/forex-market.js?build=reliable24"></script>
+<script src="js/stock-widget.js?build=reliable24"></script>
+<script src="js/forex-search.js?build=reliable24"></script>
+<script src="js/stock-directory.js?build=reliable24"></script>
+<script src="js/stock-search.js?build=reliable24"></script>
+<script src="js/key-vault.js?build=reliable24"></script>
+<script src="js/workspace-store.js?build=reliable24"></script>
+<script src="js/data.js?build=reliable24"></script>
+<script src="js/data-settings.js?build=reliable24"></script>
+<script src="js/pine/pine-parser.js?build=reliable24"></script>
+<script src="js/pine/pine-engine.js?build=reliable24"></script>
+<script src="js/pine/pine-loader.js?build=reliable24"></script>
+<script src="js/color-picker.js?build=reliable24"></script>
+<script src="js/drawings.js?build=reliable24"></script>
+<script src="js/chart-pinch.js?build=reliable24"></script>
+<script src="js/chart-auto-axis.js?build=reliable24"></script>
 <dialog id="wl-row-menu" class="wl-row-menu" aria-labelledby="wl-row-menu-caption">
   <header><h2 id="wl-row-menu-caption"></h2><button id="wl-row-menu-close" type="button" aria-label="Close actions">×</button></header>
   <div id="wl-row-menu-items"></div>
@@ -330,29 +339,29 @@
     <div><button id="wl-delete-section-cancel" type="button">Cancel</button><button type="submit" class="wl-remove-section">Delete section</button></div>
   </form>
 </dialog>
-<script src="js/watchlist-alerts.js?build=audit15"></script>
-<script src="js/watchlist-model.js?build=audit15"></script>
-<script src="js/watchlist-store.js?build=lists17"></script>
-<script src="js/watchlist-import-parser.js?build=audit15"></script>
-<script src="js/watchlist-import-ui.js?build=audit15"></script>
-<script src="js/floating-panels.js?build=audit15"></script>
-<script src="js/chart-feed-controller.js?build=research19"></script>
-<script src="js/watchlist-quotes.js?build=audit15"></script>
-<script src="js/workspace-restore.js?build=local18"></script>
-<script src="js/research-tools.js?build=clean23"></script>
-<script src="js/research-simulation.js?build=clean23"></script>
-<script src="js/replay-transport.js?build=explore22"></script>
-<script src="js/advanced-charts.js?build=research19"></script>
-<script src="js/advanced-alerts.js?build=research19"></script>
-<script src="js/portfolio-market.js?build=ticket20"></script>
-<script src="js/portfolio.js?build=position21"></script>
-<script src="js/research-hub.js?build=clean23"></script>
-<script src="js/research-pine.js?build=research19"></script>
-<script src="js/portfolio-chart-position.js?build=position21"></script>
-<script src="js/position-line.js?build=position21"></script>
-<script src="js/app.js?build=clean23"></script>
-<script src="js/symbol-info.js?build=audit15"></script>
-<script src="./js/mobile-nav.js?build=clean23"></script>
-<script src="js/swipe-dismiss.js?build=explore22"></script>
+<script src="js/watchlist-alerts.js?build=reliable24"></script>
+<script src="js/watchlist-model.js?build=reliable24"></script>
+<script src="js/watchlist-store.js?build=reliable24"></script>
+<script src="js/watchlist-import-parser.js?build=reliable24"></script>
+<script src="js/watchlist-import-ui.js?build=reliable24"></script>
+<script src="js/floating-panels.js?build=reliable24"></script>
+<script src="js/chart-feed-controller.js?build=reliable24"></script>
+<script src="js/watchlist-quotes.js?build=reliable24"></script>
+<script src="js/workspace-restore.js?build=reliable24"></script>
+<script src="js/research-tools.js?build=reliable24"></script>
+<script src="js/research-simulation.js?build=reliable24"></script>
+<script src="js/replay-transport.js?build=reliable24"></script>
+<script src="js/advanced-charts.js?build=reliable24"></script>
+<script src="js/advanced-alerts.js?build=reliable24"></script>
+<script src="js/portfolio-market.js?build=reliable24"></script>
+<script src="js/portfolio.js?build=reliable24"></script>
+<script src="js/research-hub.js?build=reliable24"></script>
+<script src="js/research-pine.js?build=reliable24"></script>
+<script src="js/portfolio-chart-position.js?build=reliable24"></script>
+<script src="js/position-line.js?build=reliable24"></script>
+<script src="./js/mobile-nav.js?build=reliable24"></script>
+<script src="js/app.js?build=reliable24"></script>
+<script src="js/symbol-info.js?build=reliable24"></script>
+<script src="js/swipe-dismiss.js?build=reliable24"></script>
 </body>
 </html>

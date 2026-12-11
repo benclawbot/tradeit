@@ -3,7 +3,16 @@
 'use strict';
 const finite=Number.isFinite,key='tradeit.named-chart-layouts.v1',clone=x=>JSON.parse(JSON.stringify(x)),assert=(v,m)=>{if(!v)throw Error(m)},fmt=x=>Number(x).toLocaleString(undefined,{maximumFractionDigits:5}),svgNS='http://www.w3.org/2000/svg';
 const allBars=a=>[...new Map((a||[]).filter(b=>b&&finite(b.timestamp)&&finite(b.close)).map(b=>[b.timestamp,b])).values()].sort((a,b)=>a.timestamp-b.timestamp);
-function aligned(primary,secondary,mode='index',tf='1d'){const a=allBars(primary),b=allBars(secondary);let stamp=t=>tf==='1d'?Math.floor(t/86400000):t,other=new Map(b.map(x=>[stamp(x.timestamp),x.close])),out=[],base=null;
+// Some providers timestamp a weekly bar on Monday, others at the final
+// session or fixing. Compare only common UTC periods, never forward-fill.
+function periodKey(t,tf){
+  const day=Math.floor(t/86400000);
+  if(tf==='1d')return day;
+  if(tf==='1w'||tf==='1wk')return Math.floor((day+3)/7);
+  if(tf==='1mo'||tf==='1M'){const d=new Date(t);return d.getUTCFullYear()*12+d.getUTCMonth();}
+  return t;
+}
+function aligned(primary,secondary,mode='index',tf='1d'){const a=allBars(primary),b=allBars(secondary);let stamp=t=>periodKey(t,tf),other=new Map(b.map(x=>[stamp(x.timestamp),x.close])),out=[],base=null;
 for(let v of a){let n=other.get(stamp(v.timestamp));if(!finite(n))continue;if(mode==='index'){if(!base){if(v.close===0||n===0)continue;base=[v.close,n]}out.push({t:v.timestamp,a:100*v.close/base[0],b:100*n/base[1]})}else if(mode==='ratio'){if(n!==0)out.push({t:v.timestamp,a:v.close/n})}else if(mode==='spread')out.push({t:v.timestamp,a:v.close-n});else throw Error('Unknown comparison')};return out.filter(o=>finite(o.a)&&(!('b'in o)||finite(o.b)))}
 function ha(src){let p=null;return allBars(src).filter(b=>[b.open,b.high,b.low].every(finite)&&b.high>=b.low).map(b=>{let close=(b.open+b.high+b.low+b.close)/4,open=p?(p.open+p.close)/2:(b.open+b.close)/2;p={...b,open,close,high:Math.max(b.high,open,close),low:Math.min(b.low,open,close)};return p})}
 function profile(src,n=24){n=Math.max(6,Math.min(80,Math.floor(n)||24));const a=allBars(src).filter(b=>[b.high,b.low,b.volume].every(finite)&&b.volume>0&&b.high>=b.low);if(!a.length)return null;let lo=Math.min(...a.map(b=>b.low)),hi=Math.max(...a.map(b=>b.high)),step=(hi-lo)/n||Math.max(.000001,Math.abs(lo)*.000001);if(hi===lo)hi=lo+step*n;let bins=Array(n).fill(0),total=0;
@@ -20,10 +29,28 @@ out.push({type:'text',attrs:{x:x+4,y:c[0].y-2,text:r.direction+' · '+r.ratio.to
 // against a different symbol or interval when the user changes the chart.
 const pins=new WeakMap();let serial=0;
 function unpin(p){let prev=pins.get(p.chart);if(!prev)return false;p.chart.removeIndicator(prev.pane,prev.name);pins.delete(p.chart);return true}
-function pin(p,sym,interval,rows,mode,bench){let map=new Map(rows.map(o=>[o.t,o])),name=pins.get(p.chart)?.name||'TRADEIT_PAIR_'+(++serial),figures=mode==='index'?[{key:'a',title:sym+' ',type:'line'},{key:'b',title:bench+' ',type:'line'}]:[{key:'a',title:mode==='ratio'?'Ratio ':'Spread ',type:'line'}];
-unpin(p);root.klinecharts.registerIndicator({name,shortName:sym+' / '+bench+' · '+mode,precision:4,figures,calc:bars=>bars.map(b=>p.sym===sym&&p.interval===interval?(map.get(b.timestamp)||{}):{})});let slot=p.chart.createIndicator(name,true);assert(slot,'Unable to pin this comparison.');p.chart.setPaneOptions?.({id:slot,height:125});pins.set(p.chart,{name,pane:slot})}
+// A benchmark can publish later in the same daily/weekly/monthly bucket.
+// During replay, never borrow that value from beyond the revealed timestamp.
+function comparison(primary,secondary,mode,tf,replaying){
+ const through=primary.at(-1)?.timestamp;
+ const allowed=replaying?(secondary||[]).filter(b=>b?.timestamp<=through):secondary;
+ return aligned(primary,allowed,mode,tf);
+}
+function pin(p,sym,interval,rows,mode,bench,snapshot){
+ const map=new Map(rows.map(o=>[o.t,o])),name=pins.get(p.chart)?.name||'TRADEIT_PAIR_'+(++serial);
+ const figures=mode==='index'?[{key:'a',title:sym+' ',type:'line'},{key:'b',title:bench+' ',type:'line'}]:[{key:'a',title:mode==='ratio'?'Ratio ':'Spread ',type:'line'}];
+ unpin(p);
+ root.klinecharts.registerIndicator({name,shortName:sym+' / '+bench+' · '+mode,precision:4,figures,calc:bars=>{
+   if(p.sym!==sym||p.interval!==interval)return bars.map(()=>({}));
+   // Re-slice a comparison that was pinned before replay began.
+   const clipped=snapshot&&bars.at(-1)?.timestamp<snapshot.through;
+   const index=clipped?new Map(comparison(bars,snapshot.bars,mode,interval,true).map(o=>[o.t,o])):map;
+   return bars.map(b=>index.get(b.timestamp)||{});
+ }});
+ let slot=p.chart.createIndicator(name,true);assert(slot,'Unable to pin this comparison.');p.chart.setPaneOptions?.({id:slot,height:125});pins.set(p.chart,{name,pane:slot})
+}
 function useStudies(layout,source,index){assert(source?.panes?.[index]&&layout?.panes?.[index],'Saved pane is unavailable.');let out=clone(layout);for(let k of ['indicators','params','styles'])out.panes[index][k]=clone(source.panes[index][k]|| (k==='indicators'?[]:{}));return out}
-function pane(){let id=root.TDRAW?.getFocus?.()||'A',p=root.TD?.state?.panes?.[id];assert(p?.chart&&!p.fallback,'A native chart is needed; this feed has no native bars.');return {id,p}}
+function pane(){let id=root.TDRAW?.getFocus?.()||'A',p=root.TD?.state?.panes?.[id];assert(p?.chart&&!p.fallback&&!p.issue&&!p.loading,'A native chart is needed; this feed has no native bars.');return {id,p}}
 function elt(tag,text){let e=document.createElement(tag);if(text!=null)e.textContent=text;return e}
 function plot(out,kind,data,labels){out.replaceChildren();let svg=document.createElementNS(svgNS,'svg');svg.setAttribute('viewBox','0 0 600 230');svg.setAttribute('width','100%');svg.setAttribute('role','img');svg.setAttribute('aria-label',labels);out.append(svg);
 function shape(tag,attrs,txt){let el=document.createElementNS(svgNS,tag);for(let[k,v]of Object.entries(attrs))el.setAttribute(k,String(v));if(txt)el.textContent=txt;svg.append(el)}
@@ -36,9 +63,25 @@ function btn(group,label,fn){let b=elt('button',label);b.type='button';b.onclick
 function input(group,text,start='',type='text'){let l=elt('label',text+' '),e=elt('input');e.type=type;e.value=start;if(type==='number'){e.step='any';e.inputMode='decimal'}l.append(e);group.append(l);return e}
 function select(group,label,opts){let l=elt('label',label+' '),e=elt('select');for(let [v,t]of opts){let o=elt('option',t);o.value=v;e.append(o)}l.append(e);group.append(l);return e}
 host.classList?.add('tradeit-adv');const chart=()=>{let s=h.chart();assert(s?.symbol&&s.bars?.length,'No usable native history for this selection.');return s};
+if(h.chart()?.replaying)host.append(elt('p','Replay paused. Studies only use candles revealed so far.'));
 let plotted=null;let box=section('Compare & chart spreads'),sym=input(box,'Benchmark symbol','SPY'),market=select(box,'Benchmark market',[['etf','Stock / ETF'],['crypto','Crypto'],['forex','Forex']]),mode=select(box,'Display',[['index','Both closes indexed to 100'],['ratio','Primary ÷ benchmark'],['spread','Primary − benchmark']]),cmp=elt('div'),legend=elt('p');box.append(legend,cmp);box.append(elt('small','Aligned observations only; no fills. Raw spreads and ratios do not convert currencies. Green = primary, amber = benchmark.'));
-btn(box,'Compare on one chart',async()=>{let s=chart(),symbol=sym.value.trim().toUpperCase();assert(/^[A-Z0-9^][A-Z0-9^.!:=/_-]{0,79}$/.test(symbol),'Enter a valid benchmark symbol.');const kind=mode.value;let r=await h.candles(symbol,market.value,s.interval);if(!alive())return;let now=chart();assert(now.symbol===s.symbol&&now.interval===s.interval,'Chart changed; compare again.');let pts=aligned(s.bars,r?.bars,kind,s.interval);assert(pts.length>=2,'Fewer than two common observations. Use a matching timeframe or another freely available symbol.');plotted={symbol:s.symbol,interval:s.interval,rows:pts,mode:kind,bench:symbol};legend.textContent=s.symbol+' / '+symbol+' · '+pts.length+' aligned bars · '+(kind==='index'?'common base 100':kind==='ratio'?'price ratio':'price difference');plot(cmp,kind,pts,legend.textContent);say('Comparison ready.');});
-btn(box,'Pin comparison on native chart',()=>{const {p}=pane();assert(plotted&&plotted.symbol===p.sym&&plotted.interval===p.interval,'Run a comparison for the focused chart first.');pin(p,plotted.symbol,plotted.interval,plotted.rows,plotted.mode,plotted.bench);say('Pinned below the price chart on its own scale. Recompare to refresh this snapshot.')});
+function clearPlot(){plotted=null;legend.textContent='';cmp.replaceChildren();say('');}
+sym.oninput=mode.onchange=market.onchange=clearPlot;
+btn(box,'Compare on one chart',async()=>{
+ const s=chart(),symbol=sym.value.trim().toUpperCase(),kind=mode.value,cls=market.value;
+ clearPlot();
+ assert(/^[A-Z0-9^][A-Z0-9^.!:=/_-]{0,79}$/.test(symbol),'Enter a valid benchmark symbol.');
+ const r=await h.candles(symbol,cls,s.interval);if(!alive())return;
+ const now=chart(),through=s.bars.at(-1).timestamp;
+ assert(now.paneId===s.paneId&&now.symbol===s.symbol&&now.interval===s.interval&&now.replaying===s.replaying&&now.bars.at(-1).timestamp===through
+    &&kind===mode.value&&cls===market.value&&symbol===sym.value.trim().toUpperCase(),'Chart or selection changed; compare again.');
+ const pts=comparison(s.bars,r?.bars,kind,s.interval,s.replaying);
+ assert(pts.length>=2,'Fewer than two common observations. Use a matching timeframe or another freely available symbol.');
+ plotted={symbol:s.symbol,interval:s.interval,rows:pts,mode:kind,bench:symbol,snapshot:{through,bars:r.bars}};
+ legend.textContent=s.symbol+' / '+symbol+' · '+pts.length+' aligned bars · '+(kind==='index'?'common base 100':kind==='ratio'?'price ratio':'price difference')+(s.replaying?' · revealed replay only':'');
+ plot(cmp,kind,pts,legend.textContent);say('Comparison ready.');
+});
+btn(box,'Pin comparison on native chart',()=>{const {p}=pane();assert(plotted&&plotted.symbol===p.sym&&plotted.interval===p.interval,'Run a comparison for the focused chart first.');pin(p,plotted.symbol,plotted.interval,plotted.rows,plotted.mode,plotted.bench,plotted.snapshot);say('Pinned below the price chart on its own scale. Recompare to refresh this snapshot.')});
 btn(box,'Remove pinned comparison',()=>{say(unpin(pane().p)?'Comparison removed.':'No comparison is pinned on this pane.')});
 let study=section('Heikin Ashi & volume profile'),period=select(study,'Last bars',[['60','60'],['120','120'],['250','250']]),graph=elt('div'),detail=elt('p');study.append(detail,graph);
 btn(study,'Show Heikin Ashi',()=>{let s=chart(),a=ha(s.bars).slice(-Number(period.value));assert(a.length,'OHLC data unavailable.');detail.textContent=s.symbol+' · '+a.length+' Heikin Ashi candles · synthetic, not execution prices. Latest HA close: '+fmt(a.at(-1).close);plot(graph,'ha',a,detail.textContent);say('Heikin Ashi study ready. Original candles unchanged.')});
@@ -46,12 +89,12 @@ btn(study,'Show volume by price',()=>{let s=chart(),r=profile(allBars(s.bars).sl
 let draw=section('Risk / reward & chart objects'),e=input(draw,'Entry','','number'),s=input(draw,'Stop','','number'),t=input(draw,'Target','','number'),tree=elt('ul');draw.append(elt('small','Places a bracket across the latest 20 bars of the focused native chart. This is a drawing, not an order.'));
 async function persist(id){await root.TD.saveDrawingsNow(id)}
 function refresh(){tree.replaceChildren();let {id,p}=pane(),arr=root.TDRAW.serialize(p.chart);if(!arr.length)tree.append(elt('li','No saved drawing objects on pane '+id+'.'));for(let d of arr){let li=elt('li'),name=d.name==='tradeitRiskReward'?'Risk / reward':(root.TDRAW.toolLabel?.(d.name)||d.name);li.append(elt('span',name+' · '+(d.visible===false?'hidden':'visible')+' · '+(d.lock?'locked':'unlocked')+' '));for(let [cmd,txt]of [['vis',d.visible===false?'Show':'Hide'],['lock',d.lock?'Unlock':'Lock'],['del','Delete']]){let b=btn(li,txt,async()=>{let current=pane();assert(current.p===p&&current.p.sym===symbol,'Chart changed; refresh the object list.');if(cmd==='del'){assert(!d.lock,'Unlock before deleting.');if(!root.confirm('Delete '+name+' from this symbol?'))return;p.chart.removeOverlay(d.id)}else p.chart.overrideOverlay({id:d.id,...(cmd==='vis'?{visible:d.visible===false}:{lock:!d.lock})});await persist(id);refresh();say(name+' updated.')});b.setAttribute('aria-label',txt+' '+name);if(cmd==='del'&&d.lock)b.disabled=true}const symbol=p.sym;tree.append(li)}}
-btn(draw,'Add risk / reward drawing',async()=>{let {p,id}=pane(),r=risk(+e.value,+s.value,+t.value),a=allBars(p.chart.getDataList());assert(a.length>=2,'Need at least two native bars.');let start=a[Math.max(0,a.length-20)].timestamp,end=a.at(-1).timestamp;let uid=p.chart.createOverlay({name:'tradeitRiskReward',points:[{timestamp:start,value:+e.value},{timestamp:end,value:+s.value},{timestamp:end,value:+t.value}]});assert(uid,'Drawing could not be created.');await persist(id);refresh();say(r.direction+' bracket added to pane '+id+': '+fmt(r.ratio)+'R.')});btn(draw,'Refresh object list',refresh);draw.append(tree);draw.addEventListener('toggle',()=>{if(draw.open)try{refresh()}catch(err){say(err.message)}});
+btn(draw,'Add risk / reward drawing',async()=>{let {p,id}=pane(),r=risk(+e.value,+s.value,+t.value),a=allBars(p.chart.getDataList());assert(a.length>=2,'Need at least two native bars.');let start=a[Math.max(0,a.length-20)].timestamp,end=a.at(-1).timestamp;let uid=p.chart.createOverlay({...root.TDRAW.persistenceHandlers?.(id),name:'tradeitRiskReward',points:[{timestamp:start,value:+e.value},{timestamp:end,value:+s.value},{timestamp:end,value:+t.value}]});assert(uid,'Drawing could not be created.');await persist(id);refresh();say(r.direction+' bracket added to pane '+id+': '+fmt(r.ratio)+'R.')});btn(draw,'Refresh object list',refresh);draw.append(tree);draw.addEventListener('toggle',()=>{if(draw.open)try{refresh()}catch(err){say(err.message)}});
 let layout=section('Named chart layouts'),name=input(layout,'New layout name'),options=select(layout,'Saved layout',[]);let ls=()=>shelf(root.localStorage);function load(){options.replaceChildren();for(let o of ls().all()){let x=elt('option',o.name);x.value=o.name;options.append(x)}};layout.append(elt('small','Layouts preserve both pane assignments, timeframes, chart types, scales, study settings, split view and sync. Watchlists and symbol drawings remain separate.'));
 btn(layout,'Save current layout',()=>{ls().save(name.value,capture(root.TD.state));load();options.value=name.value.trim();name.value='';say('Named layout saved on this device.')});
 btn(layout,'Load selected layout',async()=>{let r=ls().all().find(n=>n.name===options.value);assert(r,'Choose a saved layout.');assert(typeof h.restoreLayout==='function','Layout restoration unavailable.');if(root.confirm('Load “'+r.name+'” and replace the current chart layout?'))await h.restoreLayout(r.layout)});
 btn(layout,'Apply studies only to focused pane',async()=>{let src=ls().all().find(n=>n.name===options.value);assert(src,'Choose a saved layout.');let id=root.TDRAW?.getFocus?.()||'A',index=id==='B'?1:0;let next=useStudies(capture(root.TD.state),src.layout,index);assert(typeof h.restoreLayout==='function','Layout restoration unavailable.');if(root.confirm('Apply saved indicators and settings to pane '+id+'? Its symbol, timeframe and chart style stay unchanged.'))await h.restoreLayout(next)});
 btn(layout,'Delete selected layout',()=>{assert(options.value,'Choose a saved layout.');if(root.confirm('Delete saved layout “'+options.value+'”?')){ls().remove(options.value);load();say('Named layout deleted.')}});layout.addEventListener('toggle',()=>{if(layout.open)try{load()}catch(err){say(err.message)}});
-host.append(live);return ()=>host.replaceChildren()}
-register();root.TradeItAdvancedCharts=Object.freeze({mount,aligned,ha,profile,risk,capture,shelf,useStudies,pin,unpin,register});
+host.append(live);return ()=>{host.classList?.remove?.('tradeit-adv');host.replaceChildren();}}
+register();root.TradeItAdvancedCharts=Object.freeze({mount,aligned,comparison,ha,profile,risk,capture,shelf,useStudies,pin,unpin,register});
 })(typeof window==='undefined'?globalThis:window);

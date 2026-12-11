@@ -876,7 +876,21 @@ window.TDRAW = (() => {
     // sont gérés par la barre flottante du dessin sélectionné.
     const cols = document.createElement("div");
     cols.className = "tm-cols";
-    container.appendChild(cols);
+    menuRefs.cols=cols;
+    // The embedded chart is isolated: TradeIt cannot place or persist its
+    // drawings there. Replace the tool grid instead of leaving dead controls.
+    const notice=document.createElement("section"),title=document.createElement("strong");
+    const help=document.createElement("p"),back=document.createElement("button");
+    notice.className="tm-feed-notice hidden";help.setAttribute("role","status");
+    back.type="button";back.textContent="Back to chart";
+    back.addEventListener("click",()=>{
+      document.getElementById("tm-collapse")?.click();
+      const p=pane(focusPane),target=p?.fallback?.querySelector("iframe")||p?.issue?.querySelector("button")||document.getElementById("sym"+focusPane);
+      target?.focus({preventScroll:true});
+    });
+    notice.append(title,help,back);
+    Object.assign(menuRefs,{notice,title,help});
+    container.append(notice,cols);
 
     const section = label => {
       const sec = document.createElement("div");
@@ -931,6 +945,7 @@ window.TDRAW = (() => {
     // le dessin sélectionné reste supprimable par Suppr / Backspace.
     const acts = document.createElement("div");
     acts.className = "tm-actions";
+    menuRefs.actions=acts;
     // Compteur des dessins du symbole affiché, juste au-dessus de la poubelle.
     const count = document.createElement("div");
     count.className = "tm-count";
@@ -1091,13 +1106,24 @@ window.TDRAW = (() => {
       FOCALISÉ. Couleur et style sont gérés par la barre flottante. */
   function renderMenuState() {
     if (!menuRefs) return;
-    const s = st(focusPane);
+    const s = st(focusPane), current=pane(focusPane);
+    const unavailable=!!(current?.fallback||current?.issue);
+    menuRefs.cols.classList.toggle("hidden",unavailable);
+    menuRefs.actions.classList.toggle("hidden",unavailable);
+    menuRefs.notice.classList.toggle("hidden",!unavailable);
+    if(unavailable){
+      menuRefs.title.textContent=current.fallback?"TradingView chart":"Chart unavailable";
+      menuRefs.help.textContent=current.fallback?
+        "Use the tools inside the TradingView chart. Drawings made there aren’t saved in TradeIt.":
+        "Retry the chart or choose a different symbol to use TradeIt drawings.";
+    }
     Object.entries(menuRefs.toolBtns).forEach(([key,button])=>{
-      const selected=key===s.activeTool;
+      button.disabled=unavailable;
+      const selected=!unavailable&&key===s.activeTool;
       button.classList.toggle("on",selected);
       button.setAttribute("aria-pressed",String(selected));
     });
-    if (s.selId) {
+    if (s.selId&&!unavailable) {
       const inst = findInst(focusPane, s.selId);
       menuRefs.selChip.textContent = toolLabel(inst ? inst.name : "dessin");
       menuRefs.selBox.classList.remove("hidden");
@@ -1304,7 +1330,7 @@ window.TDRAW = (() => {
     const pts = (inst.points || []).slice();
     const pp = pane(focusPane);
     const data = pp ? pp.chart.getDataList() : [];
-    const refPos = pts.length ? coordBarPos(data, pts[0].timestamp) : 0;
+    const refPos = pts.length ? coordBarPos(data, anchorTime(pts[0],data)) : 0;
     if (!pts.length) {
       const empty = document.createElement("div");
       empty.className = "dsp-coord-empty";
@@ -1329,7 +1355,7 @@ window.TDRAW = (() => {
         ? Number(pp.chart.getPriceVolumePrecision().price) : NaN;
       const digits = Math.max(3, Number.isFinite(chartDigits) ? chartDigits : 3);
       price.value = Number.isFinite(pt.value) ? pt.value.toFixed(digits) : "";
-      const offset = coordBarPos(data, pt.timestamp) - refPos;
+      const offset = coordBarPos(data, anchorTime(pt,data)) - refPos;
       const bars = document.createElement("input");
       bars.type = "number"; bars.step = "any"; bars.className = "dsp-coord-bars";
       bars.dataset.orig = String(offset);
@@ -1343,7 +1369,7 @@ window.TDRAW = (() => {
       const date = document.createElement("span");
       date.className = "dsp-coord-date";
       date.title = "Converted date (UTC, MM-DD HH:mm)";
-      date.textContent = fmtCoordDate(pt.timestamp);
+      date.textContent = fmtCoordDate(anchorTime(pt,data));
       bars.addEventListener("input", () => {
         const v = Number(bars.value);
         if (!Number.isFinite(v)) { date.textContent = "—"; return; }
@@ -1390,7 +1416,7 @@ window.TDRAW = (() => {
       return;
     }
     const data = p.chart.getDataList();
-    const refPos = coordBarPos(data, inst.points[0].timestamp);
+    const refPos = coordBarPos(data, anchorTime(inst.points[0],data));
     // Champ inchangé → valeur exacte (pas l'arrondi affiché). Le champ de P1
     // décale l'ORIGINE : toute la position de référence est translatée ; les
     // autres points gardent leur décalage depuis cette origine.
@@ -1417,7 +1443,7 @@ window.TDRAW = (() => {
         window.TD.msg("Invalid coordinates (price or bar offset).");
         return;
       }
-      pts.push({ timestamp: ts, value });
+      pts.push(projectPoint({ timestamp: ts, value }, data));
     }
     inst.setPoints(pts);
     p.chart.updatePane(1);
@@ -1466,6 +1492,8 @@ window.TDRAW = (() => {
   }
 
   function showStylePopup(paneId, x, y) {
+    const p = pane(paneId);
+    if (!p || p.fallback || p.issue) return false;
     initStylePopup();
     const s = st(paneId);
     const inst = s.selId && findInst(paneId, s.selId);
@@ -1611,8 +1639,9 @@ window.TDRAW = (() => {
     const p = pane(paneId);
     const s = st(paneId);
     if (!p) return;
-    if (p.fallback) {window.TD.msg("Use the drawing tools inside the TradingView chart, or add a data key for TradeIt’s saved tools.");return;}
-    if (!p.chart.getDataList()?.length) {window.TD.msg("Wait for chart data to load, then pick a drawing tool.");return;}
+    if (p.fallback || p.issue) {renderMenuState();return;}
+    if (p.loading || !p.chart.getDataList()?.length) {window.TD.msg("Wait for chart data to load, then pick a drawing tool.");return;}
+    if (p.drawingSymbol !== p.sym) {window.TD.msg("Could not load saved drawings. Refresh the chart before drawing.", "warn");return;}
     if (s.activeTool === toolId) {           // re-clic sur l'outil actif → désactive
       cancel(paneId);
       return;
@@ -1624,6 +1653,7 @@ window.TDRAW = (() => {
       ? toolColors[toolId].toLowerCase() : defaultToolColor();
     persistStyle();
     const progressId = p.chart.createOverlay({
+      ...persistenceHandlers(paneId),
       name: toolId,
       styles: buildStyles(),
       onDrawEnd: (e) => {
@@ -1677,13 +1707,14 @@ window.TDRAW = (() => {
     }
     s.activeTool = null;
     renderMenuState();
+    window.TD.syncDrawings?.(paneId);
   }
 
   /** Supprime le dernier dessin (ou annule le dessin en cours). */
   function deleteLast(paneId) {
     const s = st(paneId);
     const p = pane(paneId);
-    if (!p) return;
+    if (!p || p.fallback || p.issue) return;
     if (s.inDrawing) {
       cancel(paneId);
     } else {
@@ -1709,7 +1740,7 @@ window.TDRAW = (() => {
   function deleteSelected(paneId) {
     const s = st(paneId);
     const p = pane(paneId);
-    if (!p || !s.selId) return;
+    if (!p || p.fallback || p.issue || !s.selId) return;
     const id = s.selId;
     p.chart.removeOverlay(id);
     clearOverlayEventState(p.chart);
@@ -1723,7 +1754,7 @@ window.TDRAW = (() => {
   function clearAll(paneId) {
     const s = st(paneId);
     const p = pane(paneId);
-    if (!p) return;
+    if (!p || p.fallback || p.issue) return;
     p.chart.removeOverlay();                 // sans argument → tous
     clearOverlayEventState(p.chart);
     s.inDrawing = false;
@@ -1736,32 +1767,60 @@ window.TDRAW = (() => {
 
   // ── persistance ────────────────────────────────────────────────
 
-  /** Sérialise les dessins du chart (formule canonique du moteur 8805 :
-      {name, points:[{timestamp, value}], styles, extendData, …}). */
-  function serialize(chart) {
-    let instances = [];
-    try {
-      instances = chart.getChartStore().getOverlayStore().getInstances();
-    } catch (e) {
-      return [];
+  // KLineChart has no timestamp beyond the last candle. Use the same
+  // extrapolation as the extended axis for storage, then re-project that
+  // timestamp into blank chart space rather than snapping it to the last bar.
+  const anchorTime = (pt, data) => Number.isFinite(pt.timestamp)
+    ? pt.timestamp : coordTsAt(data, pt.dataIndex);
+  function projectPoint(pt, data) {
+    if (data.length && (pt.timestamp < data[0].timestamp || pt.timestamp > data.at(-1).timestamp)) {
+      return { dataIndex: coordBarPos(data, pt.timestamp), value: pt.value };
     }
-    return instances
-      .filter(o => o.currentStep < 0 || o.points.length >= (o.totalStep || 1))
-      .map(o => {
-        const d = {
-          id: o.id,
-          groupId: o.groupId,
-          name: o.name,
-          points: o.points
-            .filter(pt => pt && pt.timestamp != null && pt.value != null)
-            .map(pt => ({ timestamp: pt.timestamp, value: pt.value }))
-        };
-        if (o.styles && Object.keys(o.styles).length) d.styles = o.styles;
-        if (o.extendData != null) d.extendData = o.extendData;
-        d.lock = !!o.lock;
-        d.visible = o.visible !== false;
-        return d;
-      });
+    return { timestamp: pt.timestamp, value: pt.value };
+  }
+  function persistenceHandlers(paneId) {
+    return {
+      // A completed overlay no longer fires onDrawEnd when dragged.
+      onPressedMoveEnd: () => window.TD.saveDrawingsNow(paneId),
+      // The app owns the zoom context menu. Do not let KLineChart also
+      // delete a drawing without going through a saved, explicit action.
+      onRightClick: () => true
+    };
+  }
+  function serialize(chart, strict=false) {
+    let instances;
+    try { instances = chart.getChartStore().getOverlayStore().getInstances(); }
+    catch (error) { if (strict) throw error; return []; }
+    const data = chart.getDataList();
+    const completed = [];
+    for (const o of instances) {
+      if (o.currentStep >= 0 && o.points.length < (o.totalStep || 1)) continue;
+      const points = o.points.map(pt => ({timestamp:anchorTime(pt,data),value:pt.value}));
+      if (!points.length || points.some(pt => !Number.isFinite(pt.timestamp) || !Number.isFinite(pt.value))) {
+        if (strict) throw Error("A drawing has an invalid anchor. Move it onto the chart before saving.");
+        continue;
+      }
+      const d = {id:o.id, groupId:o.groupId, name:o.name, points};
+      if (o.styles && Object.keys(o.styles).length) d.styles = o.styles;
+      if (o.extendData != null) d.extendData = o.extendData;
+      d.lock = !!o.lock;
+      d.visible = o.visible !== false;
+      completed.push(d);
+    }
+    // KLineChart mutates its point/style objects during subsequent edits;
+    // the captured baseline and the linked pane must not alias these objects.
+    return JSON.parse(JSON.stringify(completed));
+  }
+
+  // Merge only what actually changed in this pane. This also retains edits
+  // made by a linked pane while the user was placing a multi-point drawing.
+  function mergeChanges(latest, baseline, current) {
+    const before = new Map(baseline.map(d => [d.id, JSON.stringify(d)]));
+    const after = new Map(current.map(d => [d.id, d]));
+    const next = new Map(latest.map(d => [d.id, d]));
+    for (const id of before.keys()) if (!after.has(id)) next.delete(id);
+    for (const d of current) if (before.get(d.id) !== JSON.stringify(d)) next.set(d.id, d);
+    return [...next.values()];
   }
 
   /** Rétablit les dessins sauvegardés sur le chart (remplace l'existant)
@@ -1770,7 +1829,8 @@ window.TDRAW = (() => {
     paneId = paneId || focusPane;
     chart.removeOverlay();                   // nettoie (dessins précédents, en cours)
     clearOverlayEventState(chart);           // sinon poignées de points fantômes
-    (arr || []).forEach(d => {
+    const data = chart.getDataList();
+    JSON.parse(JSON.stringify(arr || [])).forEach(d => {
       try {
       // createOverlay renvoie un ID (pas l'instance) : récupérer la vraie
       // instance pour détecter un dessin incomplet resté « ouvert ».
@@ -1778,7 +1838,8 @@ window.TDRAW = (() => {
         id: d.id,
         groupId: d.groupId,
         name: d.name,
-        points: d.points,
+        points: d.points.map(pt => projectPoint(pt, data)),
+        ...persistenceHandlers(paneId),
         styles: d.styles,
         extendData: d.extendData,
         lock: d.lock,
@@ -1816,20 +1877,22 @@ window.TDRAW = (() => {
     s.activeTool = null;
     s.selId = null;
     s.lastId = null;
-    hideStylePopup();   // la barre du dessin précédent ne suit pas le nouveau symbole
+    if (paneId === focusPane) hideStylePopup();   // la barre du dessin précédent ne suit pas le nouveau symbole
     renderMenuState();  // sinon la puce ✕ du dessin précédent reste affichée
     // KLineChart recalcule le SURVOL juste après la création des overlays
     // (updatePane) et peut poser hoverInstanceInfo sur un point : les poignées
     // réapparaissent alors au chargement, sans clic. On nettoie à la frame
     // suivante, une fois tous les redessins déclenchés.
-    requestAnimationFrame(() => clearOverlayEventState(chart));
-    setTimeout(() => clearOverlayEventState(chart), 400);   // chargements différés
+    requestAnimationFrame(() => {
+      if (!s.inDrawing && !chart.getChartStore().getOverlayStore().getPressedInstanceInfo?.()?.instance)
+        clearOverlayEventState(chart);
+    });
   }
 
   const api = {
-    registerCustomOverlays, initMenu, focus,
+    registerCustomOverlays, initMenu, focus, refreshAvailability:renderMenuState,
     activate, cancel, deleteLast, deleteSelected, clearAll,
-    serialize, apply, st,
+    serialize, apply, st, mergeChanges, persistenceHandlers,
     clearEventState: paneId => {
       const p = pane(paneId);
       if (p) clearOverlayEventState(p.chart);

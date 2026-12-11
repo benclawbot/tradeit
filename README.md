@@ -106,3 +106,13 @@ No API keys, personal accounts, invitation data or private watchlists are bundle
 GitHub Actions runs the unit suite and browser smoke tests in desktop Chromium and mobile WebKit with synthetic market data. To run the browser suite locally, see [the browser test instructions](e2e/README.md).
 
 The public relay bounds request budgets and coalesces identical requests. Set a D1 binding named `MARKET_BUDGET` and apply the SQL in `drizzle/` for a shared deployment-wide budget. The database holds only a single anonymous counter; it does not store tickers, IP addresses, or account data. Without the binding, standalone deployments retain the in-memory limits.
+
+## Reliability update
+
+- **Portfolio:** Buying and selling still use editable units and native-currency unit prices. A quote can no longer become a dividend or cash deposit, and switching listings invalidates a leftover quote or exchange rate. The ledger uses consistent fractional quantities; it checks sell limits and surfaces ambiguous backup ordering rather than quietly changing results.
+- **Local work:** Drawings save when you finish dragging, including when two panes show the same symbol. Workspace exports check that their JSON can be restored. Restore previews let you choose the layout, the restored watchlist to open, or unsaved drafts from the backup. Portfolio data still has a separate backup. Workspace JSON excludes credentials, alerts, named layouts and custom studies; downloaded files are unencrypted.
+- **Phone and tablet:** A fresh landscape launch opens directly to a usable chart instead of two drawers. On narrow screens TradeIt temporarily shows one pane and restores the selected split when space permits. Menus are keyboard accessible and leaving an unfinished portfolio ticket is guarded.
+- **Feeds, replay and alerts:** Quotes carry the available provider timestamp; FX stays labeled as reference data. Native drawing controls explain when a TradingView embed cannot use them. Compare, Heikin Ashi and CSV respect revealed replay candles. Technical alerts poll keyless feeds with backoff; watchlist price alerts pause when their symbols belong to no list. Alerts still require an open app. No paid feed, broker integration, or cloud sync was added.
+- **Updates and keys:** The PWA matches the new app shell to its own assets without clearing local data. Data settings confirm whether the optional key is remembered on this device or active only until reload. If you previously lost a list, review any earlier local copy or restore a backup; an update does not recreate deleted browser storage.
+
+![TradeIt chart after a fresh phone-landscape launch, with synthetic test candles](docs/screenshots/mobile-landscape.jpg)

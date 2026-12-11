@@ -11,5 +11,12 @@ test('tester renders revealed chart prefix, full metrics and fills without stora
  assert.deepEqual(Object.keys(S).sort(),['backtest','createReplay','mount']);
  const run=host.all().find(n=>n.textContent==='Run backtest');await run.onclick();
  for(const text of ['Strategy report','TEST · 22 candles · revealed replay candles only','Max drawdown','Trades (1)'])assert(host.all().some(n=>n.textContent===text));
+ const fees=host.all().find(n=>n.tag==='input');fees.value='12';fees.oninput();
+ assert(!host.all().some(n=>n.textContent==='Strategy report'));await run.onclick();
+ assert(host.all().some(n=>n.textContent?.includes('12 bps per fill')));
+ const sel=host.all().find(n=>n.tag==='select');sel.value='breakout';sel.onchange();
+ assert(!host.all().some(n=>n.textContent==='Strategy report'));
  ui.refresh();ui.dispose();
+ const fx=new E('main');S.mount(fx,{chart:()=>({symbol:'EURCHF=X',source:'ECB',referenceOnly:true,bars})});
+ assert(!fx.all().some(n=>n.textContent==='Run backtest'));assert(fx.all().some(n=>n.textContent?.includes('not executable opens')));
 });

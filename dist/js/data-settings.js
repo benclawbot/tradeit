@@ -7,11 +7,13 @@
   let busy=false;
   const standalone=()=>navigator.standalone===true || matchMedia("(display-mode: standalone)").matches;
   function paint() {
-    const saved=Boolean(TD.alphaKey());
-    badge.textContent=saved&&TD.alphaKeyMode?.()==="session"?"Key active for this tab only":saved?(standalone()?"Key saved in this installed app":"Key saved in this browser"):"No key saved in this copy of TradeIt";
+    const mode=TD.alphaKeyMode();
+    const saved=mode!=="none";
+    badge.textContent=mode==="session"?"Key active for this tab only":saved?(standalone()?"Key saved in this installed app":"Key saved in this browser"):"No key saved in this copy of TradeIt";
     badge.classList.toggle("has-key",saved);
     input.placeholder=saved?"Enter a replacement key":"Paste your key";
     save.disabled=busy;test.disabled=busy;remove.disabled=busy;
+    input.disabled=busy;if(remember)remember.disabled=busy;
     test.hidden=remove.hidden=!saved;
   }
   async function run(work){
@@ -33,12 +35,16 @@
     if(busy)return;
     const key=input.value.trim();
     if(!key){status.textContent="Paste a key first.";return;}
+    const retainOnDevice=Boolean(remember?.checked);
     // Best effort: browsers decide whether to protect this app's stored data.
-    try{if(remember?.checked)navigator.storage?.persist?.().catch(()=>{});}catch{}
+    try{if(retainOnDevice)navigator.storage?.persist?.().catch(()=>{});}catch{}
     run(async()=>{
       status.textContent="Saving…";
-      await TD.setAlphaKey(key,{remember:!!remember?.checked});
-      input.value="";status.textContent=remember?.checked?"Key saved on this device.":"Key active in this tab until you reload or close it.";
+      await TD.setAlphaKey(key,{remember:retainOnDevice});
+      const savedMode=TD.alphaKeyMode();
+      if(savedMode!==(retainOnDevice?"device":"session"))throw Error("TradeIt could not confirm where the key was saved.");
+      if(remember)remember.checked=savedMode==="device";
+      input.value="";status.textContent=savedMode==="device"?"Key saved on this device.":"Key active in this tab until you reload or close it.";
     });
   };
   remove.onclick=()=>run(async()=>{

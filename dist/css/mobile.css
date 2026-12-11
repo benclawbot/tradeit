@@ -144,3 +144,95 @@ body{height:100dvh}
 .settings-sheet .workspace-settings h3{margin:0;font-size:1rem}
 .settings-sheet .workspace-settings p:empty{display:none}
 .settings-sheet #workspace-status{color:#ffcb78}
+
+/* Chart-first layout. Use the space left by docks, not just the screen size. */
+.panes:not(.stacked) { flex-direction:row }
+.panes.stacked { flex-direction:column }
+.panes.stacked #paneB.hidden { left:0;top:100%;bottom:auto;width:100%;height:50% }
+.panes .pane { min-height:0;container-type:inline-size }
+.panes.stacked .pane { border-right:0;border-bottom:1px solid var(--line) }
+.panes:not(.stacked) .pane:first-child { border-bottom:0;border-right:1px solid var(--line) }
+@container (max-width:620px) {
+  .pane-head .tf-quick, .pane-head .sym-name { display:none }
+  .pane-head { gap:4px;padding-inline:5px }
+  .pane-head .sym-btn { max-width:26%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0 }
+}
+@container (max-width:394px) {
+  .pane-head .pane-status:not(.err), .pane-head .ind-dd-btn::after { display:none }
+  .pane-head .ind-dd-btn { padding-inline:5px;gap:3px }
+}
+@media(min-width:901px) {
+  .content > :is(.side,.toolsmenu):not([data-floating=true]) { max-width:calc((100% - 334px) / 2) }
+}
+.side.collapsed,.toolsmenu.collapsed { visibility:hidden;pointer-events:none }
+.topbar .searchbox { min-width:0 }
+/* A tablet toolbar may leave less room than a symbol row needs. Let the
+   popover expand independently, keeping the watchlist action in view. */
+@media (min-width:761px) {
+  .topbar .results { min-width:min(26rem,55vw) }
+}
+.res-row .res-sym { min-width:min(92px,31%);max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+.res-row .res-type { max-width:24%;overflow:hidden;text-overflow:ellipsis }
+.res-row .res-btn { flex:none;min-width:28px;min-height:28px }
+@media (pointer:coarse) {
+  .res-row { padding-block:3px }
+  .res-row .res-btn { min-width:40px;min-height:40px;font-size:15px }
+}
+.topbar #search { white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+#chart-actions button:disabled { cursor:not-allowed;opacity:.6 }
+.portfolio-open #chart-actions :is(#btn-tools,#btn-wl,#btn-refresh,#btn-view,#btn-sync,.auto) { display:none }
+#side-collapse,#tm-collapse,#wi-collapse { flex:none;min-width:30px;min-height:26px }
+#wi-link { display:flex;align-items:center;min-height:26px;padding:0 5px }
+.side-head,.tm-head { padding-inline:7px }
+.side-head .wl-picker { margin:0 3px }
+.side .wl-info:not(.collapsed) { max-height:42% }
+.side { container-type:inline-size }
+@container (max-width:305px) {
+  .side-head .side-title { position:absolute;clip-path:inset(50%);width:1px;overflow:hidden }
+}
+@media (pointer:coarse) {
+  #side-collapse,#tm-collapse,#wi-collapse { min-width:40px;min-height:38px }
+  .wi-head,.side-head,.tm-head { height:44px;min-height:44px }
+  #wi-link { min-height:40px }
+  .wl-info.collapsed { height:45px }
+  #side-cols button { min-height:32px }
+}
+@media(max-width:760px),(max-width:950px) and (max-height:500px) and (pointer:coarse) {
+  .content > :is(.side,.toolsmenu):not([data-floating=true]) {
+    position:fixed;left:var(--app-safe-left);right:var(--app-safe-right);
+    max-width:calc(100% - var(--app-safe-left) - var(--app-safe-right));
+    max-height:calc(100dvh - var(--app-safe-top) - var(--app-safe-bottom) - var(--header-h) - var(--nav-h));
+    transition:none;
+  }
+  .topbar :is(.mobile-more,#mob-more) { grid-column:4 }
+  .topbar .top-actions { max-height:calc(100dvh - var(--header-h) - var(--nav-h) - var(--app-safe-top) - var(--app-safe-bottom) - 8px);overflow:auto;overscroll-behavior:contain }
+  .topbar .results { position:fixed;left:calc(var(--app-safe-left) + 8px);right:calc(var(--app-safe-right) + 8px);max-height:calc(100dvh - var(--header-h) - var(--nav-h) - var(--app-safe-top) - var(--app-safe-bottom) - 8px) }
+  #btn-view:disabled::after { content:"Two charts need more room" }
+  .side { overflow-y:auto;overscroll-behavior:contain }
+  .wl-foot { flex:none }
+  #wl-list { flex:1 0 72px }
+  .settings-sheet { inset:var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);max-height:calc(100dvh - var(--app-safe-top) - var(--app-safe-bottom) - 16px) }
+}
+@media (max-width:950px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse) {
+  .topbar { grid-template-columns:auto minmax(0,1fr) auto 175px 40px;padding-block:1px }
+  .topbar #mob-more { grid-column:5 }
+  body:not(.portfolio-open)>.chart-study-bar { position:absolute;top:var(--app-safe-top);right:calc(53px + var(--app-safe-right));z-index:101;width:175px;height:var(--header-h);min-height:0;padding:2px;justify-content:center }
+  body>.chart-study-bar button { padding-inline:6px }
+  .content>.side:not(.collapsed),.content>.toolsmenu:not(.collapsed) { height:calc(100dvh - var(--app-safe-top) - var(--app-safe-bottom) - var(--header-h) - var(--nav-h));width:min(100%,660px) }
+  .wl-organize-bar { grid-template-columns:repeat(4,minmax(0,1fr));padding:3px 8px }
+  .wl-organize-bar button { min-height:38px;font-size:13px }
+  .wl-foot { padding:3px 8px;min-height:20px }
+  .pane .price-context:is(div) { min-height:25px;padding:2px 8px }
+  .pane .price-context strong { font-size:14px }
+  .pane .price-context span { line-height:1.1 }
+  body>.tradeit-replay { flex-wrap:nowrap;gap:6px }
+  body>.tradeit-replay .tr-replay-heading { width:auto;flex:1 1 auto }
+  body>.tradeit-replay .tr-replay-actions { width:auto;flex:0 0 auto }
+  body>.tradeit-replay .tr-replay-heading strong { display:none }
+}
+@media(max-width:635px) and (max-height:500px) and (orientation:landscape) and (pointer:coarse) {
+  .topbar .brand { display:none }
+  .topbar .searchbox { grid-column:1/3 }
+  body>.tradeit-replay { overflow-x:auto;overscroll-behavior:contain }
+  body>.tradeit-replay .tr-replay-heading { min-width:92px }
+}

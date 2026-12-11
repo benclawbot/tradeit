@@ -28,6 +28,31 @@
     }
     return Object.freeze({ request });
   }
+  // The header, watchlist, details and native Y axis must not disagree
+  // about small quotes. Retain at least three significant digits below a cent.
+  function priceDigits(value,market="") {
+    const magnitude=Math.abs(value);
+    const fine=magnitude>0&&magnitude<.01 ? Math.min(12,Math.ceil(-Math.log10(magnitude))+3) : 0;
+    if(market==="forex")return Math.max(5,fine);
+    if(market==="crypto")return Math.max(fine,magnitude>=100?2:magnitude>=1?4:8);
+    return Math.max(fine,magnitude>=1?2:5);
+  }
+  function formatPrice(value,market="",locale,compact=false) {
+    if(typeof value!=="number"||!Number.isFinite(value))return "—";
+    const places=priceDigits(value,market);
+    const minimum=market==="forex"?5:market==="crypto"&&Math.abs(value)<1?0:2;
+    const normal=new Intl.NumberFormat(locale,{minimumFractionDigits:minimum,maximumFractionDigits:places,useGrouping:!compact}).format(value);
+    // A compact cell must not overflow or round a nonzero balance to zero.
+    if(value!==0&&(Math.abs(value)<10**-places||compact&&normal.length>9))
+      return value.toExponential(3).replace("e+","e").replace(".",locale==="fr-FR"?",":".");
+    return normal;
+  }
+  function quoteDetails(quote) {
+    const source=String(quote?.source||"Source unknown").replace(/\s*· reference rate$/i,"");
+    const raw=quote?.t, stamp=Number.isFinite(raw)&&raw>0&&raw<1e11?new Date(raw*1000).toISOString():null;
+    if(quote?.referenceOnly)return source+" · reference rate · "+(stamp?.slice(0,10)||"date unknown");
+    return source+" · "+(quote?.candle?"daily bar start ":"")+(stamp?stamp.slice(0,10)+" "+stamp.slice(11,16)+" UTC":"time unknown");
+  }
   // Historical candles carry period-start timestamps, not trade ticks. Never infer
   // an exchange's real-time entitlement, closure or delay from network fetch time.
   function priceLine(meta={},bar={},interval="1d",market=""){
@@ -36,13 +61,9 @@
     const date=stamp?(meta.referenceOnly?stamp.slice(0,10):stamp.slice(0,10)+" "+stamp.slice(11,16)+" UTC"):"time unknown";
     const unit=({ "1d":"Daily","1w":"Weekly","1wk":"Weekly","1M":"Monthly","1mo":"Monthly" })[interval]||interval;
     const label=meta.referenceOnly?"Reference rate":unit+" candle";
-    const magnitude=Math.abs(bar.close);
-    const ordinary=market==="stock"||market==="etf"||market==="index";
-    const decimals=meta.referenceOnly||market==="forex" ? 5 : ordinary&&magnitude>=1 ? 2 : magnitude>=100 ? 2 : magnitude>=1 ? 4 : 8;
-    const price=typeof bar.close==="number"&&Number.isFinite(bar.close)
-      ? new Intl.NumberFormat(undefined,{minimumFractionDigits:ordinary&&magnitude>=1?2:0,maximumFractionDigits:decimals}).format(bar.close):"—";
+    const price=formatPrice(bar.close,meta.referenceOnly?"forex":market);
     return {price:price+(price!=="—"&&meta.currency?" "+meta.currency:""),label,source,date,
       detail:meta.referenceOnly?"Provider observation date; not a tradable live quote.":"Latest candle close value. Time is the provider’s bar start, not the last trade; the open candle may still change."};
   }
-  root.TradeItChartFeed = Object.freeze({ create, priceLine });
+  root.TradeItChartFeed = Object.freeze({ create, priceLine, priceDigits, formatPrice, quoteDetails });
 })(typeof window === "undefined" ? globalThis : window);

@@ -10,11 +10,11 @@
   --tf-on-fg: #b3b8c4;  /* timeframe actif : à peine plus clair */
   --tf-on-bg: #242936;
   --text: #d1d4dc;
-  --dim: #787b86;
+  --dim: #a5afc0;
   --accent: #2962ff;
   --active-sym: #e8dc9a;    /* symbole actif : jaune pâle en thème sombre */
-  --up: #089981;
-  --down: #f23645;
+  --up: #42c4aa;
+  --down: #ff8288;
   --warn: #ff9800;
   --ranges-h: 28px;    /* hauteur de l'échelle de temps en bas des charts */
 }
@@ -29,11 +29,11 @@
   --tf-on-fg: #3a414b;
   --tf-on-bg: #ccd2da;
   --text: #252a33;
-  --dim: #616977;
+  --dim: #414c5f;
   --accent: #2159d6;
   --active-sym: var(--accent);   /* thème clair : on garde le bleu */
-  --up: #0d8f78;
-  --down: #d94050;
+  --up: #05594e;
+  --down: #8b1a2d;
   --warn: #c87600;
   --hover-fg: #1b2028;
 }
@@ -1429,3 +1429,10 @@ body.no-status .toolsmenu { bottom: calc(var(--ranges-h) + var(--app-safe-bottom
 .price-context strong{font:650 1.08em/1.35 system-ui;font-variant-numeric:tabular-nums}
 .price-context span{font:inherit;color:var(--dim);overflow-wrap:anywhere}
 @media(max-width:760px),(max-height:500px) and (pointer:coarse){.price-context{font-size:11px;padding:2px 8px}}
+
+/* Accent text needs contrast on both raised and resting surfaces. */
+:root { --accent-text:#a4bdff }
+:root.theme-light { --accent-text:#133e8c }
+.brand span,.side-cols button.active,.side .wl-organize-bar #wl-add,
+.tradeit-replay .tr-replay-heading strong,.research-dialog .research-content a { color:var(--accent-text) }
+:focus-visible { outline:2px solid var(--accent-text);outline-offset:-2px }

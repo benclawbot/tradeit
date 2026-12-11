@@ -4,7 +4,7 @@
 const studies=[
  ['Strategy Tester','Test a strategy against this chart’s available candles','TradeItSimulation'],
  ['Chart studies','Compare symbols, manage layouts and drawing objects','TradeItAdvancedCharts'],
- ['Alerts','Price and technical conditions','TradeItAdvancedAlerts'],
+ ['Alerts','Manage watchlist price alerts and technical rules','TradeItAdvancedAlerts'],
  ['Indicator editor','Write and plot a local Pine-style indicator','TradeItLocalPine']
 ];
 function init(hooks) {
@@ -24,6 +24,7 @@ function init(hooks) {
  }
  function open(kind,trigger,item){
   if(dlg.open)return;
+  replaying?.pause();
   d.getElementById('chart-actions').classList.remove('mobile-open');$('mob-more').setAttribute('aria-expanded','false');
   entry=trigger;openedAs=kind;dlg.dataset.surface=kind;
   caption.textContent=kind==='transfer'?'On this device':hooks.chart()?.symbol||'Choose a chart symbol';
@@ -51,6 +52,8 @@ function init(hooks) {
   replay.setAttribute('aria-expanded','true');
   replaying=root.TradeItReplayTransport.open(transport,{...hooks,autoPick:true,onReplayClose:()=>stopReplay(true)});
  };
+ d.addEventListener('tradeit:pause-replay',()=>replaying?.pause());
+ $('btn-data-settings')?.addEventListener('click',()=>replaying?.pause());
  d.addEventListener('tradeit:replay-invalidated',()=>stopReplay());
  d.addEventListener('tradeit:replay-feed',e=>{if(e.detail?.paneId===replayPane)stopReplay();});
 }

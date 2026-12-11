@@ -18,6 +18,29 @@ test('actual Research mount arms a rule using chart hooks; visible poll fires wi
  class N{constructor(tag){this.tag=tag;this.children=[];this.style={};this.isConnected=true;}append(n){this.children.push(n);if(this.tag==='select'&&!this.value)Object.defineProperty(this,'value',{get:()=>this.children[0]?.value,set(v){Object.defineProperty(this,'value',{value:v,writable:true,configurable:true})},configurable:true});}replaceChildren(){this.children=[];}setAttribute(){}flat(){return [this,...this.children.flatMap(x=>x.flat())];}}
  const d={hidden:false,createElement:t=>new N(t),addEventListener(){}},m=new Map,storage={getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v)},timers=new Map;let id=0;
  const a=boot({document:d,localStorage:storage,addEventListener(){},setTimeout(fn){timers.set(++id,fn);return id},clearTimeout(i){timers.delete(i)}}),host=new N('main'),msg=[],now=Date.now();
- const h={chart:()=>({symbol:'BTCUSD',class:'crypto',interval:'15m',bars:bars([100],now)}),candles:async(s,c,i)=>{assert.equal(s,'BTCUSD');return {bars:bars([101],now)};},announce:v=>msg.push(v)};
+ const h={chart:()=>({symbol:'BTCUSD',class:'crypto',interval:'15m',bars:bars([100],now)}),candles:async(s,c,i,opts)=>{assert.equal(opts.keylessOnly,true);assert.equal(s,'BTCUSD');return {bars:bars([101],now)};},announce:v=>msg.push(v)};
  a.start(h);assert.equal(timers.size,0);a.mount(host,h);host.flat().find(n=>n.tag==='form').onsubmit({preventDefault(){}});assert.equal(timers.size,1);
  host.isConnected=false;const f=[...timers.values()][0];await f();assert.match(msg[0],/BTCUSD alert met/);assert.equal(JSON.parse([...m.values()][0])[0].enabled,false);});
+test('an OR hit survives SMA warmup, unknown OR misses cannot re-arm, and ALL still waits',async()=>{
+ const h=harness(),conditions=[...rule.conditions,{type:'sma',period:3,dir:'above'}];
+ const r=h.e.add({...rule,conditions,combine:'any'}),{observation}=boot();
+ const unresolved=observation(r,bars([90]),T);
+ assert.ok(unresolved.issue);assert.equal(unresolved.met,undefined);
+ assert.equal(observation(r,bars([101]),T).met,true);
+ assert.ok(observation({...r,combine:'all'},bars([101]),T).issue);
+ h.b(bars([101]));await h.e.tick();assert.equal(h.fires.length,1);
+ h.now(T+900000);h.b(bars([90],T+900000));await h.e.tick();
+ assert.equal(h.e.all()[0].lastMet,true);
+});
+test('scheduled checks group duplicate feeds and back off errors without starving other symbols',async()=>{
+ let now=T,stored,requests=[],unavailable=true;
+ const h=boot().create({storage:{getItem:()=>stored,setItem:(_,v)=>stored=v},clock:()=>now,
+  fetchBars:async sym=>{requests.push(sym);if(sym==='TEST'&&unavailable)throw Error();return {bars:bars([90],now)};},signal:assert.fail});
+ for(const symbol of ['TEST','TEST','OTHER'])h.add({...rule,cls:'stock',interval:'1d',symbol});
+ const poll=()=>h.tick({scheduled:true});
+ await poll();await poll();await poll();assert.deepEqual(requests,['TEST','OTHER']);
+ assert.equal(h.dueIn(),900000);now+=900000;await poll();assert.deepEqual(requests,['TEST','OTHER','OTHER']);
+ unavailable=false;now+=900000;await poll();await poll();
+ assert.deepEqual(requests,['TEST','OTHER','OTHER','TEST','OTHER']);
+ assert.equal(h.dueIn(),900000);
+});

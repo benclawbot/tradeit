@@ -20,17 +20,17 @@ function mount(host,hooks){host.replaceChildren();const doc=host.ownerDocument;
  const group=p=>{const e=n('div');e.className='tr-fields';p.append(e);return e};
  const alert=n('p');alert.setAttribute('role','status');const say=t=>{alert.textContent=t;hooks.announce?.(t)};
  const labels=(p,title,e)=>{const l=n('label',title);l.append(e);p.append(l);return e};
- const file=sect('Export data','Save ticker IDs from the active watchlist or the bars currently loaded on the native chart. FX reference observations export as close only; missing volume is blank.');
+ const file=sect('Export data','Save ticker IDs or native chart bars. During replay, only revealed candles are exported. FX reference rates export as close only; missing volume is blank.');
  const name=x=>String(x||'TradeIt').replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,72);
  function download(filename,payload,type){const u=URL.createObjectURL(new Blob([payload],{type}));const a=n('a');a.href=u;a.download=filename;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);say('Download prepared: '+filename)}
  const safe=fn=>async()=>{try{await fn()}catch(e){say(e?.message||'Action unavailable.')}};
- const exp=group(file);btn(exp,'Watchlist TXT',safe(()=>{const w=hooks.watchlist();download(name(w.name)+'.txt',txt(w),'text/plain')}));btn(exp,'Chart OHLCV CSV',safe(()=>{const c=hooks.chart();download(name(c?.symbol)+'-'+name(c?.interval)+'.csv',csv(c),'text/csv')}));
- const xfer=sect('Transfer between devices','Choose what to carry. Download a local file, send it yourself using a trusted channel, then open it here on your other device. No cloud sync or automatic upload. API keys and unsaved drafts are excluded. Workspace files are not encrypted.');
+ const exp=group(file);btn(exp,'Watchlist TXT',safe(()=>{const w=hooks.watchlist();download(name(w.name)+'.txt',txt(w),'text/plain')}));btn(exp,'Chart OHLCV CSV',safe(()=>{const c=hooks.chart();download(name(c?.symbol)+'-'+name(c?.interval)+(c?.replaying?'-replay':'')+'.csv',csv(c),'text/csv')}));
+ const xfer=sect('Transfer between devices','Choose what to carry. Download a local file, send it yourself using a trusted channel, then open it here on your other device. No cloud sync or automatic upload. This file is not encrypted. It excludes Portfolio, alerts, named layouts, custom studies, API keys and unsaved drafts.');
  const picks=group(xfer),checks=K.map((k,i)=>{const t=n('input');t.type='checkbox';t.checked=i===0;labels(picks,['All saved watchlists','Drawings & notes','Preferences & layout'][i],t);return t});
  const cat=()=>K.filter((k,i)=>checks[i].checked);const xacts=group(xfer);
- btn(xacts,'Save selected categories',safe(async()=>{if(!hooks.backup)throw Error('Backup is unavailable.');const b=choose(await hooks.backup(),cat());download('TradeIt-transfer.json',JSON.stringify(b,null,2),'application/json')}));
+ btn(xacts,'Save selected categories',safe(async()=>{if(!hooks.backup)throw Error('Backup is unavailable.');const b=choose(await hooks.backup(),cat());download('TradeIt-transfer.json',root.TradeItWorkspaceRestore.encode(b),'application/json')}));
  const picker=n('input');picker.type='file';picker.accept='.json,application/json';picker.hidden=true;xfer.append(picker);btn(xacts,'Preview local file…',()=>{picker.value='';picker.click()});
- picker.onchange=safe(async()=>{const f=picker.files?.[0];if(!f)return;if(f.size>8*1024*1024)throw Error('Maximum file size is 8 MiB.');if(!hooks.previewTransfer||!root.TradeItWorkspaceRestore)throw Error('Workspace restore unavailable.');
+ picker.onchange=safe(async()=>{const f=picker.files?.[0];if(!f)return;if(!hooks.previewTransfer||!root.TradeItWorkspaceRestore)throw Error('Workspace restore unavailable.');if(f.size>root.TradeItWorkspaceRestore.MAX_BYTES)throw Error(root.TradeItWorkspaceRestore.tooLarge);
  const b=choose(root.TradeItWorkspaceRestore.parse(await f.text()),cat());await hooks.previewTransfer(b,'Selected categories from transfer')});
  main.append(alert);return ()=>main.remove()
 }

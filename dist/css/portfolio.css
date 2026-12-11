@@ -5,3 +5,10 @@
 .pf-ticker-result small{color:var(--dim);line-height:1.2}.pf-ticker-lookup p:empty,.ti-portfolio p[aria-live]:empty{display:none}
 .ti-portfolio label.pf-sell-all{display:flex;align-items:center;gap:.6rem;min-height:44px}.ti-portfolio input[type=checkbox]{width:20px;min-height:20px;accent-color:#53c9ad}
 @media(max-width:760px){.ti-portfolio input:not([type=checkbox]),.ti-portfolio select{font-size:16px}}
+.ti-portfolio .pf-age{grid-column:1/-1;line-height:1.4}
+.ti-portfolio .pf-total:not(:empty){padding:.55rem .7rem;background:var(--bg2,#19242f);border-radius:.45rem;font-variant-numeric:tabular-nums;line-height:1.45}
+.ti-portfolio .pf-ticker-results[hidden]{display:none}
+.ti-portfolio .pf-ticker-result small,.ti-portfolio .pf-asset small{opacity:1}
+.ti-portfolio nav{flex-wrap:wrap}
+.ti-portfolio nav button{flex:1;min-width:0;padding:.45rem .3rem}
+.ti-portfolio summary{min-height:44px;align-content:center;cursor:pointer}

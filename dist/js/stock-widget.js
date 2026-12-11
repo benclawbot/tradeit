@@ -4,7 +4,7 @@
   "use strict";
   const exact = Object.freeze({AAPL:"NASDAQ:AAPL",MSFT:"NASDAQ:MSFT",NVDA:"NASDAQ:NVDA",AMZN:"NASDAQ:AMZN",GOOG:"NASDAQ:GOOG",GOOGL:"NASDAQ:GOOGL",META:"NASDAQ:META",TSLA:"NASDAQ:TSLA",VOO:"AMEX:VOO",SPY:"AMEX:SPY",QQQ:"NASDAQ:QQQ","^GSPC":"SP:SPX","^DJI":"DJ:DJI","^IXIC":"NASDAQ:IXIC","^FCHI":"EURONEXT:PX1","^SSMI":"SIX:SMI","^GDAXI":"XETR:DAX"});
   const suffix = Object.freeze({SW:"SIX",PA:"EURONEXT",DE:"XETR",L:"LSE",AS:"EURONEXT",MI:"MIL",TO:"TSX",HK:"HKEX",T:"TSE"});
-  const intr = {"15m":"15","30m":"30","1h":"60","4h":"240","1d":"D","1wk":"W","1mo":"M"};
+  const intr = {"15m":"15","30m":"30","1h":"60","4h":"240","1d":"D","1wk":"W","1w":"W","1mo":"M","1M":"M"};
   function symbol(value){
     const s=String(value||"").toUpperCase();
     if (Object.hasOwn(exact,s)) return exact[s];

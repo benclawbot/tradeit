@@ -82,13 +82,6 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = v => (v == null || !isFinite(v)) ? null : v;
 
-  function fmtPrice(v) {
-    if (v == null || !isFinite(v)) return "—";
-    return v.toLocaleString("fr-FR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: Math.abs(v) < 1 ? 5 : 2
-    });
-  }
   function fmtPct(v) {
     if (v == null || !isFinite(v)) return "—";
     return (v >= 0 ? "+" : "") + (v * 100).toLocaleString("fr-FR", {
@@ -116,12 +109,15 @@
     const entry = st.watchlist.find(w => w.id === sym);
     const q = st.quotes[sym] || null;
     const d = data && data.ok ? data : null;
-    const price = num(q && q.p) != null ? q.p : (d && num(d.price));
-    const chg = num(q && q.chg) != null ? q.chg : (d && num(d.change));
+    const rowQuote = num(q?.p) != null;
+    const price = rowQuote ? q.p : num(d?.price);
+    const chg = num(rowQuote?q.chg:d?.change);
+    const market = pane.cls || entry?.cls || "";
+    const fmtPrice = v=>window.TradeItChartFeed.formatPrice(v,market,"fr-FR");
     const cls = chg == null ? "" : (chg >= 0 ? "up" : "down");
     const delta = (price != null && chg != null) ? price - price / (1 + chg) : null;
-    const currency = (d && d.currency) || pane.currency ||
-      (TD.isForex(sym) ? sym.slice(-3) : "USD");
+    const currency = q?.currency || d?.currency || pane.currency ||
+      (TD.isForex(sym) ? sym.replace(/=X$/,"").slice(-3) : TD.cryptoListing(sym)?.quote || "");
     const name = (d && d.name) || entry && entry.name || pane.name || sym;
     const exchange = (d && d.exchange) || "";
     const type = (d && d.type) || (entry && entry.cls) || "";
@@ -129,9 +125,8 @@
       index: "Index", forex: "Forex", crypto: "Crypto" }[type] || type;
     const vol = d && num(d.volume), avg = d && num(d.avgVolume);
     const ratio = (vol != null && avg > 0) ? Math.min(100, vol / avg * 100) : 0;
-    const reference = TD.isForex(sym) && !!window.TradeItForex;
-    const open = TD.isCrypto(sym) ||
-      (q && q.t && Date.now() / 1000 - q.t < 90 * 60);
+    const observation = rowQuote?q:d;
+    const when = price==null?"Quote unavailable":window.TradeItChartFeed.quoteDetails(observation);
 
     let h = '<div class="wi-top">';
     h += '<div class="wi-sym">' + esc(sym) + "</div>";
@@ -145,8 +140,9 @@
     h += '<div class="wi-change ' + cls + '">' +
       esc(delta == null ? "—" : (delta >= 0 ? "+" : "−") + fmtPrice(Math.abs(delta))) +
       " &nbsp; " + esc(fmtPct(chg)) + "</div></div>";
-    h += '<div class="wi-status' + (open ? "" : " closed") + '"><i></i>' +
-      (reference ? "ECB daily reference rate" : open ? "Market open" : "Market closed") + "</div>";
+    // A recent response is not proof that a market is open. Show only the
+    // source and observation time of the value actually displayed.
+    h += '<div class="wi-status">' + esc(when) + "</div>";
 
     h += '<div class="wi-vol"><div class="wi-vol-cols"><div>' +
       '<span class="wi-lab">Volume</span><b>' + esc(compact(vol)) + "</b></div><div>" +
@@ -193,26 +189,29 @@
     }
     content.innerHTML = h;
     link.href = (d && d.url) || ("https://www.tradingview.com/symbols/" +
-      encodeURIComponent(sym) + "/");
+      encodeURIComponent(sym.replace(":","-")) + "/");
     link.title = "Open « " + sym + " » on TradingView";
   }
 
   // ── chargement ───────────────────────────────────────────────
+  let pending = null;
   async function update() {
     const st = window.TD.state;
     const focus = window.TDRAW.getFocus();
     const next = (st.panes[focus] && st.panes[focus].sym) || "";
-    if (!next) return;
-    const changed = next !== sym;
-    sym = next;
-    const hit = cache.get(sym);
+    // Invalidate even when the next selection is cached or empty. Otherwise a
+    // delayed response can overwrite the cached instrument and poison its link.
+    if(next!==sym){ ++seq; sym=next; pending=null; data=null; }
+    if(!next){content.replaceChildren();link.removeAttribute("href");return;}
+    const hit = cache.get(next);
     if (hit && Date.now() - hit.t < TTL) {
       data = hit.data;
       render();
       return;
     }
-    if (!changed && data) { render(); return; }   // cotations rafraîchies
+    if(pending===next){render();return;}
     const mine = ++seq;
+    pending=next;
     data = null;
     render();                                     // prix/nom immédiats, puis stats
     try {
@@ -220,21 +219,28 @@
       if (TD.isForex(next) && window.TradeItForex) {
         const pair = window.TradeItForex.pair(next);
         const q = await window.TradeItForex.quote(next);
-        j = {ok:true,currency:pair.quote,exchange:"ECB",source:"ECB via Frankfurter",type:"forex",price:q.p,change:q.chg};
+        j = {ok:true,currency:pair.quote,exchange:"ECB",source:"ECB via Frankfurter",type:"forex",referenceOnly:true,t:q.t,price:q.p,change:q.chg};
       } else {
-        const res = await fetch(TD.dataRoot()+"/tv?s="+encodeURIComponent(next),{cache:"no-store"});
-        j = await res.json();
-        if(!j?.ok && window.TradeItBrowserMarket) j=(await window.TradeItBrowserMarket.info(next).catch(()=>null))||j;
+        const requested=TD.isCrypto(next)?TD.mapCrypto(next):next;
+        try{
+          const res = await fetch(TD.dataRoot()+"/tv?s="+encodeURIComponent(requested),{cache:"no-store"});
+          j = await res.json();
+        }catch{ j={ok:false,error:"information unavailable"}; }
+        if(mine!==seq||sym!==next)return;
+        if(!j?.ok && window.TradeItBrowserMarket) j=(await window.TradeItBrowserMarket.info(requested).catch(()=>null))||j;
       }
-      if (mine !== seq) return;                   // réponse périmée
-      cache.set(sym, { t: Date.now(), data: j });
+      if (mine !== seq || sym!==next) return;
+      if(cache.size>=100&&!cache.has(next))cache.delete(cache.keys().next().value);
+      cache.set(next, { t: Date.now(), data: j });
       data = j;
     } catch (e) {
-      if (mine !== seq) return;
+      if (mine !== seq || sym!==next) return;
       data = { ok: false, error: "information unavailable" };
+    } finally {
+      if(mine===seq)pending=null;
     }
     if (raf) cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => { raf = 0; render(); });
+    raf = requestAnimationFrame(() => { raf = 0; if(mine===seq&&sym===next)render(); });
   }
 
   window.TDINFO = { update, render };

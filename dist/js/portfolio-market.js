@@ -29,16 +29,27 @@
    function observation(p,raw,source,t,kind){if(!number(p))throw Error('No positive price from this provider.');const u=units(raw);return {symbol,price:u.factor===.01?p/100:p,rawPrice:p,currency:u.currency,unit:u.unit,source:source||'Source unknown',t:epoch(t),kind,delay:kind==='reference'?'Daily reference fixing':kind==='candle'?'Historical candle; timestamp is the bar start':'Provider delay unknown; not an execution price'};}
    if(fx&&cls==='forex'&&env.TradeItForex){const q=await env.TradeItForex.quote(symbol);return observation(q.p,fx[2],'ECB via Frankfurter',q.t,'reference');}
    if(cls==='crypto'&&api?.cryptoQuote)try{const q=await api.cryptoQuote(symbol.replace(/-([A-Z]+)$/,'$1'));return observation(q.p,qcc,q.source,q.t,'last');}catch{}
-   if(api?.info)try{const q=await api.info(symbol);if(q?.ok&&(!symbol.includes(':')||q.tv===symbol)&&q.currency)return observation(q.price,q.currency,q.tv?q.source+' · '+q.tv:q.source,q.t,'snapshot');}catch{}
+   const listings=env.TradeItPortfolioChartPosition||root.TradeItPortfolioChartPosition;
+   if(api?.info)try{
+    const q=await api.info(symbol),tv=q?.tv||'',plain=listings?.candidate(tv),[venue,local]=tv.split(':');
+    const exact=symbol.includes(':')?tv===symbol:plain?plain===symbol:(!q?.ticker||q.ticker===symbol||q.ticker===local);
+    const tickerOK=!q?.ticker||String(q.ticker).toUpperCase()===local||String(q.ticker).toUpperCase()===symbol;
+    const exchangeOK=!q?.exchange||String(q.exchange).toUpperCase()===venue;
+    if(q?.ok&&exact&&tickerOK&&exchangeOK&&q.currency){
+     const rated=observation(q.price,q.currency,tv?q.source+' · '+tv:q.source,q.t,'snapshot');
+     if(plain&&q.ticker&&q.exchange&&['stock','etf'].includes(cls))rated.listing={plain,qualified:tv};
+     return rated;
+    }
+   }catch{}
    // Never attach currency from a second quote/venue to the relay price.
    let unknown=null;try{const j=await td().loadQuotes(cls==='crypto'?[]:[symbol],cls==='crypto'?[symbol]:[]),q=j?.quotes?.[symbol];if(q)unknown=observation(q.p,q.currency||qcc,q.source,q.t,q.referenceOnly?'reference':'snapshot');if(unknown?.currency)return unknown;}catch{}
-   try{const r=await td().loadCandles(symbol,cls,'1d'),m=r?.meta,b=r?.bars?.at(-1);if(m?.symbol===symbol&&b){const rated=observation(b.close,m.currency,m.source,m.asOf,'candle');if(rated.currency||!unknown)return rated;}}catch{}
+   try{const r=await td().loadCandles(symbol,cls,'1d'),m=r?.meta,b=r?.bars?.at(-1);if(m?.symbol===symbol&&b){const rated=observation(b.close,m.currency,m.source,m.asOf,'candle');if(m.listing)rated.listing=m.listing;if(rated.currency||!unknown)return rated;}}catch{}
    if((cls==='stock'||cls==='etf')&&symbol.includes(':')&&td().yahoo)try{
     const [venue,rawSymbol]=symbol.split(':'),candidate=rawSymbol.replace(/\.([AB])$/,'-$1');
     const j=await td().yahoo(candidate,'1d',5000),meta=j?.meta||{},b=j?.bars?.at(-1);
     const exchange={NMS:'NASDAQ',NGM:'NASDAQ',NCM:'NASDAQ',NYQ:'NYSE',PCX:'AMEX',ASE:'AMEX',BTS:'CBOE'}[meta.exchangeName];
     if(j?.ok&&j.symbol===candidate&&String(meta.symbol||'').toUpperCase()===candidate&&exchange===venue&&b&&j.currency){
-      const rated=observation(b.c,j.currency,j.source,j.asOf,'candle');if(rated.currency)return rated;
+      const rated=observation(b.c,j.currency,j.source,j.asOf,'candle');rated.listing={plain:candidate,qualified:symbol};if(rated.currency)return rated;
     }
    }catch{}
    if(unknown)return unknown;throw Error('No price is available for this exact listing. Enter the executed unit price and currency manually.');

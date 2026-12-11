@@ -37,7 +37,10 @@ function backtest(raw,id='sma',bps=10){
 }
 const fmt=n=>Number(n).toLocaleString(undefined,{maximumFractionDigits:4}),day=t=>new Date(t<1e11?t*1000:t).toLocaleString();
 function mount(host,hooks){
- let alive=true;
+ let alive=true,clearReport=()=>{};
+ const reference=c=>c.referenceOnly===true||/\bECB\b|reference rate/i.test(c.source||'');
+ const referenceNotice='Reference rates are observations, not executable opens. Choose a native OHLC chart to run a test.';
+ const onFeed=e=>{if(e.detail?.paneId===current().paneId)clearReport('Chart data changed. Run the test again.');};
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
  const panel=el('section',undefined,'ti-simulation'),body=el('div'),notice=el('p','');notice.setAttribute('role','status');panel.append(body,notice);host.replaceChildren(panel);
  const tell=s=>{notice.textContent=s;hooks.announce?.(s)};
@@ -48,10 +51,29 @@ function mount(host,hooks){
  function line(t){body.append(el('p',t))}
  function draw(){
   if(!alive)return;body.replaceChildren();notice.textContent='';
-   const sel=field('Strategy',select(Object.entries(strategies).map(([k,v])=>[k,v.name])));const desc=el('p',strategies.sma.description);sel.onchange=()=>desc.textContent=strategies[sel.value].description;body.append(desc);
-   const fees=el('input');fees.type='number';fees.min=0;fees.max=100;fees.value=10;field('Fee per fill (basis points; 10 = 0.10%)',fees);line('Starts with 10,000 simulation credits. Long only, full position, next candle open. No slippage. Open holdings valued at the final close.');
-   const result=el('div',undefined,'strategy-report');body.append(button('Run backtest',()=>{result.replaceChildren();const c=current();if(fees.value==='')throw Error('Enter a fee.');const r=backtest(c.bars,sel.value,+fees.value);
+   const opened=current();
+   if(reference(opened)){line(referenceNotice);return;}
+   if(!opened.bars.length){line('Load native OHLC candles before running a test. Embedded charts do not share their history.');return;}
+   const result=el('div',undefined,'strategy-report');
+   let shown=false;
+   clearReport=(reason='Inputs changed. Run the test again.')=>{
+     if(!shown)return;
+     shown=false;result.replaceChildren();notice.textContent=reason;
+   };
+   const sel=field('Strategy',select(Object.entries(strategies).map(([k,v])=>[k,v.name])));const desc=el('p',strategies.sma.description);
+   sel.onchange=()=>{desc.textContent=strategies[sel.value].description;clearReport();};body.append(desc);
+   const fees=el('input');fees.type='number';fees.min=0;fees.max=100;fees.step='any';fees.value=10;
+   fees.oninput=fees.onchange=()=>clearReport();field('Fee per fill (basis points; 10 = 0.10%)',fees);
+   line('10,000 simulation credits. Long only. Each signal assumes a fill at the next candle open, without slippage. Open holdings use the final close.');
+   body.append(button('Run backtest',()=>{
+     result.replaceChildren();shown=false;notice.textContent='';
+     const c=current();if(reference(c))throw Error(referenceNotice);
+     if(fees.value==='')throw Error('Enter a fee.');const r=backtest(c.bars,sel.value,+fees.value);
      result.append(el('h3','Strategy report'),el('p',c.symbol+' · '+c.bars.length+' candles'+(c.replaying?' · revealed replay candles only':'')));
+     const through=new Date(c.bars.at(-1).timestamp).toISOString().slice(0,16).replace('T',' ');
+     result.append(el('p',strategies[sel.value].name+' · '+fmt(+fees.value)+' bps per fill'),
+       el('p',(c.source||'Source unavailable')+(c.interval?' · '+c.interval:'')+' · Last bar starts '+through+' UTC. The final candle may still change.'));
+     shown=true;
      const metrics=el('dl',undefined,'strategy-metrics');
      for(const [label,value] of [['Return',fmt(r.returnPct)+'%'],['Max drawdown',fmt(r.maxDrawdownPct)+'%'],['Ending equity',fmt(r.equity)],['Fees',fmt(r.fees)],['Fills',r.fills.length],['Position',r.holding?'Open long':'Cash']]){
       const m=el('div');m.append(el('dt',label),el('dd',value));metrics.append(m);
@@ -64,7 +86,8 @@ function mount(host,hooks){
      append();trades.append(list,more);result.append(metrics,trades);
    }),result);
  }
- draw();return {refresh:draw,dispose(){alive=false;panel.remove()}};
+ draw();document.addEventListener?.('tradeit:replay-feed',onFeed);
+ return {refresh:draw,dispose(){alive=false;document.removeEventListener?.('tradeit:replay-feed',onFeed);panel.remove()}};
 }
 root.TradeItSimulation=Object.freeze({mount,createReplay,backtest});
 })(typeof window==='undefined'?globalThis:window);

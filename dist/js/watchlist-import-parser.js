@@ -13,16 +13,17 @@ function listing(raw){
  if(!sec)sec=new Map((root.TradeItStockDirectory||[]).map(([s,n,e])=>[s,[n,e]]));
  const tv=raw.toUpperCase(),i=tv.indexOf(':'),exchange=i<0?'':tv.slice(0,i),code=i<0?tv:tv.slice(i+1);
  if(i>=0&&!/^[A-Z0-9][A-Z0-9_]{1,15}$/.test(exchange))return null;
- if(!/^(?:\^?[A-Z0-9][A-Z0-9._-]{0,23}(?:=X|!)?)$/.test(code))return null;
- const fx=code.replace(/=X$/,'');let pair=fx;if(pair.length===3&&code.endsWith('=X'))pair='USD'+pair;
- if((!exchange||fxVenues.has(exchange))&&/^[A-Z]{6}$/.test(pair)&&currencies.has(pair.slice(0,3))&&currencies.has(pair.slice(3))&&pair.slice(0,3)!==pair.slice(3))return {id:exchange?tv:pair+'=X',name:pair.slice(0,3)+' / '+pair.slice(3),cls:'forex'};
- // Native exchange preference is Bitstamp for USD/BTC pairs, Binance for others.
- // Keep other venues and derivatives qualified so the chart cannot silently use a different market.
- const cr=/^([A-Z0-9]{2,10})(USDT|USDC|BUSD|USD|BTC|ETH|BNB)$/.exec(code);
- const stamp=cr&&/^[A-Z]{3,10}(USD|BTC)$/.test(code);
- if(cr&&(!exchange||['BITSTAMP','COINBASE','BINANCE','KRAKEN','BYBIT','OKX','GEMINI','BITFINEX','MEXC','KUCOIN'].includes(exchange)))
- return {id:exchange?tv:code,name:cr[1]+' / '+cr[2],cls:'crypto'};
- if(!exchange&&/^([A-Z0-9]+)-(USD|USDT|USDC|EUR|BTC)$/.test(code))return {id:code,name:code,cls:'crypto'};
+ if(!/^(?:\^?[A-Z0-9][A-Z0-9._-]{0,23}(?:=X|!)?|[A-Z0-9]{2,12}\/[A-Z]{3,4})$/.test(code))return null;
+ const fx=code.replace(/=X$/,'').replace(/^([A-Z]{3})[/-]([A-Z]{3})$/,'$1$2');let pair=fx;if(pair.length===3&&code.endsWith('=X'))pair='USD'+pair;
+ if((!exchange||fxVenues.has(exchange))&&/^[A-Z]{6}$/.test(pair)&&currencies.has(pair.slice(0,3))&&currencies.has(pair.slice(3))&&pair.slice(0,3)!==pair.slice(3))return {id:exchange?exchange+':'+pair:pair+'=X',name:pair.slice(0,3)+' / '+pair.slice(3),cls:'forex'};
+ // Keep an explicit venue and the original unqualified Yahoo-style id.
+ // A separator on a qualified exchange pair is notation, not part of its symbol.
+ const cr=/^([A-Z0-9]{2,12}?)[/-]?(USDT|USDC|BUSD|USD|BTC|ETH|BNB|EUR|GBP|CHF|JPY)$/.exec(code);
+ if(cr&&cr[1]!==cr[2]&&(!exchange&&!sec.has(code)||['BITSTAMP','COINBASE','BINANCE','KRAKEN','BYBIT','OKX','GEMINI','BITFINEX','MEXC','KUCOIN'].includes(exchange))){
+   const compact=cr[1]+cr[2];
+   return {id:exchange?exchange+':'+compact:code.includes('/')?compact:code,name:cr[1]+' / '+cr[2],cls:'crypto'};
+ }
+ if(code.includes('/'))return null;
  let id=exchange?tv:code;
  if(Object.hasOwn(exact,tv))id=exact[tv];
  else if(exchange&&Object.hasOwn(suffix,exchange)&&!/[=!]/.test(code))id=code+'.'+suffix[exchange];

@@ -93,3 +93,88 @@ test('native quote is an editable Buy default and Sell all cannot exceed recorde
  await p.getByRole('button',{name:'Overview',exact:true}).click();
  await expect(p).toContainText('No open positions.');
 });
+
+// The same ticket controls, with only the market and local seed replaced.
+async function ticket(page,site,{seed=false,slow=false,stale=false}={}){
+ await page.goto(site.url);await expect(page.locator('#stA')).toHaveText('Native chart');
+ await page.evaluate(({seed,slow,stale})=>{
+  if(seed)localStorage.setItem('tradeit.personal-portfolio.v1',JSON.stringify({version:1,base:'CHF',entries:[
+   {id:'held',kind:'buy',symbol:'NASDAQ:GOOGL',date:new Date().toLocaleDateString('sv-SE'),qty:2,amount:177,fee:3,quoteCurrency:'USD',fxRate:.9}
+  ]}));
+  const rows=[{symbol:'NASDAQ:GOOGL',name:'Alphabet',currency:'USD',price:182.5},{symbol:'NESN.SW',name:'Nestlé',currency:'CHF',price:81.25},{symbol:'NYSE:V',name:'Visa',currency:'USD',price:240}];
+  window.TradeItPortfolioMarket={...window.TradeItPortfolioMarket,
+   search:async input=>rows.filter(r=>r.symbol.includes(input.toUpperCase())),
+   quote:async({symbol})=>{
+    if(slow)await new Promise(r=>setTimeout(r,900));
+    const row=rows.find(r=>r.symbol===symbol);if(!row)throw Error('Missing sample');
+    return {...row,t:stale?1704067200:Math.floor(Date.now()/1000),source:'Test observation'};
+   },
+   fx:async(from,to,date)=>({from,to,date,rate:.9,source:'Test FX'})
+  };
+ },{seed,slow,stale});
+ const p=await open(page),select=kind=>p.getByLabel('Entry type').selectOption(kind);
+ const field=name=>p.getByLabel(name,{exact:true}),click=name=>p.getByRole('button',{name,exact:true}).first().click();
+ const enter=async s=>{await field('Ticker (include exchange if needed)').fill(s);await p.locator('.pf-ticker-result').first().click();};
+ const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('tradeit.personal-portfolio.v1')));
+ return {p,select,field,click,enter,read};
+}
+test('a provider price never becomes a cash, dividend or fee amount',async({page,site})=>{
+ const {p,select,field,click,enter,read}=await ticket(page,site);
+ await click('Transactions');await click('Add entry');
+ await select('dividend');await enter('GOOGL');
+ await expect(field('Amount (USD)')).toHaveValue('');
+ await click('Save entry');await expect(p).toContainText('Enter a positive amount');
+ await field('Amount (USD)').fill('4.25');await click('Save entry');await expect(p.locator('article')).toHaveCount(1);
+ expect((await read()).entries[0]).toMatchObject({amount:4.25,kind:'dividend',quoteCurrency:'USD',fxRate:.9});
+ await click('Add entry');await enter('GOOGL');await expect(field('Price per unit (USD)')).toHaveValue('182.5');
+ await select('deposit');await expect(field('Amount (CHF)')).toHaveValue('');
+ await field('Amount (CHF)').fill('1000');await select('fee');await expect(field('Amount (CHF)')).toHaveValue('');
+});
+test('editing the ticker binds a fresh currency, price and rate; one-letter listings work',async({page,site})=>{
+ const {p,field,click,enter,read}=await ticket(page,site,{seed:true});
+ await click('Transactions');await click('Edit');await enter('NESN.SW');
+ await expect(field('Price per unit (CHF)')).toHaveValue('81.25');
+ await expect(field('Transaction fee (CHF)')).toHaveValue('0');
+ page.once('dialog',d=>d.accept());await click('Save edited entry');
+ await expect(p).toContainText('Entry saved on this device');
+ expect((await read()).entries[0]).toMatchObject({symbol:'NESN.SW',amount:81.25,quoteCurrency:'CHF',fxRate:1});
+ await click('Add entry');await enter('V');await expect(field('Price per unit (USD)')).toHaveValue('240');
+ await field('Ticker (include exchange if needed)').fill('MISSING');
+ await expect(field('Quote currency')).toHaveValue('');await expect(field('Price per unit (ticker currency)')).toHaveValue('');
+ await field('Units').fill('1');await field('Price per unit (ticker currency)').fill('15');
+ await click('Save entry');await expect(p).toContainText('Enter the ticker’s quote currency');
+});
+test('switching to Sell before the provider answers preserves the pending quote and available units',async({page,site})=>{
+ const {p,select,field,click}=await ticket(page,site,{seed:true,slow:true});
+ await p.getByRole('button',{name:/View and edit NASDAQ:GOOGL transactions/}).click();
+ await click('Add entry');await select('sell');await field('Sell all available units').check();
+ await expect(field('Price per unit (USD)')).toHaveValue('182.5');
+ await expect(field('Units')).toHaveValue('2');
+ await expect(p.locator('.pf-total')).toContainText('365 USD');
+ await expect(p.locator('.pf-total')).toContainText('328.5 CHF');
+});
+test('an old valuation needs confirmation; its source date survives saving and reopening',async({page,site})=>{
+ const {p,select,field,click,enter,read}=await ticket(page,site,{seed:true,stale:true});
+ await click('Transactions');await click('Add entry');await select('mark');await enter('GOOGL');
+ await expect(field('Price per unit (USD)')).toHaveValue('182.5');
+ page.once('dialog',d=>d.dismiss());await click('Save entry');expect((await read()).entries).toHaveLength(1);
+ page.once('dialog',d=>d.accept());await click('Save entry');await expect(p).toContainText('Entry saved on this device');
+ expect((await read()).entries[1]).toMatchObject({kind:'mark',quoteDate:'2024-01-01',quoteSource:'Test observation'});
+ await page.reload();await open(page);await expect(p).toContainText('Test observation · 2024-01-01 · stale');
+});
+test('backup exports the latest committed snapshot even before another tab’s change reaches the UI',async({page,site})=>{
+ const {p,click}=await ticket(page,site,{seed:true});
+ await click('Backup');
+ const second=await page.context().newPage();
+ try{
+  await second.goto(site.url);
+  await second.evaluate(()=>{
+   const key='tradeit.personal-portfolio.v1',b=JSON.parse(localStorage.getItem(key));
+   b.entries.push({id:'added',date:'2024-01-01',kind:'deposit',amount:1000});localStorage.setItem(key,JSON.stringify(b));
+  });
+  await page.bringToFront();
+  const download=page.waitForEvent('download');await click('Export portfolio JSON');const dl=await download;
+  expect(JSON.parse(await fs.readFile(await dl.path(),'utf8')).portfolio.entries).toHaveLength(2);
+  await expect(p).toContainText('2 saved entries');
+ }finally{await second.close();}
+});

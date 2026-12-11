@@ -59,5 +59,6 @@ test("key stays on device and is used exclusively as direct fallback",async()=>{
   assert.equal(options.cache,"no-store");
   await assert.rejects(td.loadCandles("IBM","stock","15m"),/feed blocked/);
   assert.equal(calls.length,4);
-  await td.setAlphaKey(""); assert.equal(td.alphaKey(),"");
+  await td.setAlphaKey(""); assert.equal(td.alphaKeyMode(),"none");
+  assert.equal(td.alphaKey,undefined,"the key is not exposed by the public data module");
 });

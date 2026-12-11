@@ -26,19 +26,12 @@ function line(portfolio,book,pane){
  if(!portfolio||!book||!symbol||!['stock','etf'].includes(pane.cls)||pane.fallback||pane.replay||!meta?.currency)return null;
  const u=root.TradeItPortfolioMarket?.units(meta.currency);
  if(!u?.currency||!(u.factor>0))return null;
- const symbols=new Set([symbol]);
- if(meta.listing&&(symbol===meta.listing.plain||symbol===meta.listing.qualified)){
-  symbols.add(meta.listing.plain);symbols.add(meta.listing.qualified);
- }
- let qty=0,cost=0;
- for(const sym of symbols){
-  const p=portfolio.nativePosition(book,sym,u.currency);
-  if(!p)continue;
-  if(!Number.isFinite(p.cost)||!Number.isFinite(p.qty)||p.qty<=0)return null;
-  qty+=p.qty;cost+=p.cost;
- }
- const average=(cost/qty)/u.factor;
- return qty>0&&Number.isFinite(average)&&average>0?{symbol,average,qty,currency:meta.currency}:null;
+ // Aggregate in trade order, not by summing two independently averaged
+ // lots. A partial sale must use the basis of the entire verified listing.
+ const p=portfolio.nativePosition(book,symbol,u.currency,undefined,meta.listing);
+ if(!p||!Number.isFinite(p.cost)||!Number.isFinite(p.qty)||p.qty<=0)return null;
+ const average=p.average/u.factor;
+ return Number.isFinite(average)&&average>0?{symbol,average,qty:p.qty,currency:meta.currency}:null;
 }
 let snapshot,book;
 function local(portfolio){

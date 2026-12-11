@@ -19,10 +19,41 @@ window.TD = (() => {
     } finally { clearTimeout(timer); }
   }
 
+  // A quote suffix alone does not make a fiat pair crypto. Keep venue
+  // qualifiers, including when a provider spells a pair BTC-EUR or BTC/EUR.
+  const coinVenue=/^(?:BINANCE|BITSTAMP|COINBASE|KRAKEN|BYBIT|OKX|GEMINI|BITFINEX|MEXC|KUCOIN)$/;
+  const coinPair=/^([A-Z0-9]{2,12}?)[/-]?(USDT|USDC|BUSD|USD|BTC|ETH|BNB|EUR|GBP|CHF|JPY)$/;
+  const fiatBase=new Set("EUR USD CHF GBP JPY CAD AUD NZD CNY SEK NOK DKK PLN BRL CZK HKD HUF IDR ILS INR ISK KRW MXN MYR PHP RON SGD THB TRY ZAR".split(" "));
+  const liquid=[["BTC","Bitcoin"],["ETH","Ethereum"],["SOL","Solana"],["XRP","XRP"],["ADA","Cardano"],["DOGE","Dogecoin"],["LTC","Litecoin"],["LINK","Chainlink"],["AVAX","Avalanche"],["BCH","Bitcoin Cash"]];
+  function cryptoListing(sym) {
+    const parts=String(sym||"").toUpperCase().split(":");
+    if(parts.length>2||(parts.length===2&&!coinVenue.test(parts[0])))return null;
+    const venue=parts.length===2?parts[0]:"",pair=coinPair.exec(parts.at(-1));
+    if(!pair||pair[1]===pair[2]||(!venue&&fiatBase.has(pair[1])&&fiatBase.has(pair[2])))return null;
+    return {venue,base:pair[1],quote:pair[2],id:(venue?venue+":":"")+pair[1]+pair[2]};
+  }
+  // Former search/import versions recorded some spot pairs as stocks. Fix
+  // the display class only; IDs key local drawings, flags and group membership.
+  let verifiedEquities;
+  function restoredClass(sym, cls) {
+    if(cls&&cls!=="stock")return cls;
+    const pair=cryptoListing(sym);
+    if(!pair)return cls;
+    if(pair.venue)return "crypto";
+    if(!liquid.some(([code])=>code===pair.base))return cls;
+    verifiedEquities ||= new Set((window.TradeItStockDirectory||[]).map(([code])=>code));
+    return verifiedEquities.has(sym)?cls:"crypto";
+  }
   function isCrypto(sym, cls) {
     if(cls)return cls==="crypto";
-    if(/^(BINANCE|BITSTAMP|COINBASE|KRAKEN|BYBIT|OKX|GEMINI|BITFINEX|MEXC|KUCOIN):/.test(sym))return true;
-    return /^[A-Z0-9]{2,15}(USDT|USDC|USD|BUSD|BTC|ETH|BNB)$/.test(sym || "");
+    return !!cryptoListing(sym)|| (String(sym||"").includes(":")&&coinVenue.test(sym.split(":")[0]));
+  }
+  // Compare, saved layouts, widgets and native feeds use different spellings
+  // for the same interval. Translate at the feed boundary, never downsample to D.
+  function marketInterval(cls, interval) {
+    if(interval==="1wk"||interval==="1w")return cls==="crypto"?"1w":"1wk";
+    if(interval==="1mo"||interval==="1M")return cls==="crypto"?"1M":"1mo";
+    return interval;
   }
 
   /** Indice Yahoo : symbole préfixé « ^ » (^GSPC, ^FCHI, ^GDAXI…). */
@@ -50,8 +81,7 @@ window.TD = (() => {
       !["EURUSD", "GBPUSD", "SGDUSD", "USDUSD"].includes(sym);
   }
 
-  // Strip only an unqualified pair separator; keep the instrument's quote currency and explicit venue.
-  function mapCrypto(sym) { return String(sym||"").replace(/^([A-Z0-9]+)-(USD|USDT|USDC|EUR|BTC)$/,"$1$2"); }
+  function mapCrypto(sym) { return cryptoListing(sym)?.id || String(sym||""); }
 
   /** Recherche de symboles (Yahoo v1/finance/search, relayée /s). */
   function search(q) {
@@ -59,11 +89,20 @@ window.TD = (() => {
     const t=value.toUpperCase();
     const currencies=window.TradeItForexSearch?.find(value)||[];
     const equities=window.TradeItStockSearch?.find(value)||[];
-    const liquid=[["BTC","Bitcoin"],["ETH","Ethereum"],["SOL","Solana"],["XRP","XRP"],["ADA","Cardano"],["DOGE","Dogecoin"],["LTC","Litecoin"],["LINK","Chainlink"],["AVAX","Avalanche"],["BCH","Bitcoin Cash"]];
     const crypto=liquid.flatMap(([code,name])=>[code,code+"USDT",code+"USD",name.toUpperCase()].includes(t)?
       [{s:code+(t===code+"USD"?"USD":"USDT"),n:name+" / "+(t===code+"USD"?"USD":"Tether"),t:"CRYPTO",e:t===code+"USD"?"Bitstamp":"Binance"}]:[]);
     const fiatExact=currencies.find(r=>r.s===t || r.s.replace("=X","")===t.replace(/[ /-]/g,""));
-    const local=fiatExact?[fiatExact,...currencies.filter(r=>r!==fiatExact),...equities,...crypto]:[...crypto,...currencies,...equities];
+    const pair=cryptoListing(t);
+    const verifiedStock=equities.some(r=>r.s===t&&r.e);
+    // Do not let the stock directory's synthetic "try ticker" result
+    // shadow a supported pair, or turn a confirmed equity into a token.
+    if(pair&&!fiatExact&&(!verifiedStock||pair.venue)){
+      const name=liquid.find(([code])=>code===pair.base)?.[1]||pair.base;
+      if(!crypto.some(row=>row.s===pair.id))
+        crypto.unshift({s:pair.id,n:name+" / "+pair.quote,t:"CRYPTO",e:pair.venue||""});
+    }
+    const filteredEquities=pair?equities.filter(r=>r.s!==t||r.e):equities;
+    const local=fiatExact?[fiatExact,...currencies.filter(r=>r!==fiatExact),...filteredEquities,...crypto]:[...crypto,...currencies,...filteredEquities];
     const unique=rows=>{const seen=new Set();return rows.filter(r=>r?.s&&!seen.has(r.s)&&(seen.add(r.s),true)).slice(0,12);};
     if(local.length)return Promise.resolve({ok:true,results:unique(local)});
     const direct=/^(?:[A-Z0-9]{2,14}:)?[A-Z][A-Z0-9.-]{0,19}$/.test(t)&&!/\.$/.test(t);
@@ -126,11 +165,12 @@ window.TD = (() => {
       bars:j.bars.map(b=>({timestamp:b.t*1000,open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v}))
     };
   }
-  async function loadCandles(sym, cls, interval) {
-    if (isForex(sym,cls) && !sym.includes(":") && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
+  async function loadCandles(sym, cls, interval, {keylessOnly=false}={}) {
     const crypto = isCrypto(sym,cls);
+    interval=marketInterval(crypto?"crypto":cls,interval);
+    if (isForex(sym,cls) && !sym.includes(":") && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
     if(sym.includes(":")){
-      if(crypto&&window.TradeItBrowserMarket)return marketBars(await window.TradeItBrowserMarket.crypto(sym,interval,1000));
+      if(crypto&&window.TradeItBrowserMarket)return marketBars(await window.TradeItBrowserMarket.crypto(mapCrypto(sym),interval,1000),sym);
       if(cls==="stock"||cls==="etf"){
         const listings=window.TradeItPortfolioChartPosition,candidate=listings?.candidate(sym);
         if(candidate){
@@ -140,12 +180,13 @@ window.TD = (() => {
       }
       throw new Error("Chart history is unavailable for this exact venue. Its quote may still be available.");
     }
-    if(!crypto)await alphaKeyReady();
+    if(!crypto&&!keylessOnly)await alphaKeyReady();
     const s = crypto ? mapCrypto(sym) : sym;
     try {
-      return marketBars(await (crypto ? binance(s,interval,isBitstamp(s)?6000:1000,45000) : yahoo(sym,interval,3500)));
+      return marketBars(await (crypto ? binance(s,interval,isBitstamp(s)?6000:1000,45000) : yahoo(sym,interval,3500)),sym);
     } catch (primaryError) {
-      if (crypto && window.TradeItBrowserMarket) return marketBars(await window.TradeItBrowserMarket.crypto(s,interval,1000));
+      if (crypto && window.TradeItBrowserMarket) return marketBars(await window.TradeItBrowserMarket.crypto(s,interval,1000),sym);
+      if (keylessOnly) throw primaryError;
       const key = alphaKey();
       if (!key || crypto || isIndex(sym) || isForex(sym,cls) || !Object.hasOwn(ALPHA_FUNCTION,interval) || !/^[a-z0-9.\-]{1,25}$/i.test(sym)) throw primaryError;
       return marketBars(await alphaCandles(sym,interval,key));
@@ -163,7 +204,7 @@ window.TD = (() => {
       jobs.push({id,key:isCoin?mapCrypto(id):id,isCoin});
     }
     const sec=v=>Number.isFinite(+v)&&+v>0&&+v<1e11?Math.floor(+v):null;
-    const keep=(id,q,source)=>{if(Number.isFinite(q?.p)&&q.p>0)quotes[id]={p:q.p,chg:Number.isFinite(q.chg)?q.chg:null,t:sec(q.t),source:q.source||source,...(source==="ECB via Frankfurter · reference rate"?{referenceOnly:true}:{}),...(!sec(q.t)?{timeNote:"Provider did not report a quote timestamp"}:{})};};
+    const keep=(id,q,source)=>{if(Number.isFinite(q?.p)&&q.p>0)quotes[id]={p:q.p,chg:Number.isFinite(q.chg)?q.chg:null,t:sec(q.t),source:q.source||source,...(q.currency?{currency:q.currency}:{}),...(q.candle?{candle:true}:{}),...(source==="ECB via Frankfurter · reference rate"?{referenceOnly:true}:{}),...(!sec(q.t)?{timeNote:"Provider did not report a quote timestamp"}:{})};};
     const relayJobs=jobs.filter(j=>j.key.includes(':')||!isForex(j.key));
     for(let off=0;off<relayJobs.length;off+=15){
       const page=relayJobs.slice(off,off+15),params=["s","x"].map((v,i)=>v+"="+encodeURIComponent(page.filter(j=>+j.isCoin===i).map(j=>j.key).join(","))).join("&");
@@ -177,8 +218,8 @@ window.TD = (() => {
         if(isCoin&&api){try{
           if(api.cryptoQuote){keep(id,await api.cryptoQuote(key),"exchange");if(quotes[id])continue;}
         }catch{}
-        try{const {bars,source}=await api.crypto(key,"1d",2), a=bars.at(-1),b=bars.at(-2);if(a){keep(id,{p:a.c,t:a.t,chg:b?.c?a.c/b.c-1:null},source);continue;}}catch{}}
-        if(api){const q=await api.info(key);if(q?.ok)keep(id,{p:q.price,chg:q.change,t:q.t},q.tv?q.source+":"+q.tv.split(":")[0]:q.source);}
+        try{const {bars,source}=await api.crypto(key,"1d",2), a=bars.at(-1),b=bars.at(-2);if(a){keep(id,{p:a.c,t:a.t,candle:true,chg:b?.c?a.c/b.c-1:null},source);continue;}}catch{}}
+        if(api){const q=await api.info(key);if(q?.ok)keep(id,{p:q.price,chg:q.change,t:q.t,currency:q.currency},q.tv?q.source+":"+q.tv.split(":")[0]:q.source);}
       }catch{}
     }}));return {ok:true,quotes};
   }
@@ -188,7 +229,7 @@ window.TD = (() => {
   function store(){if(!workspace)throw new Error("Workspace storage unavailable");return workspace;}
   async function postSave(file,content,guard){return store().write(file,content,guard);}
   async function getSave(file){return store().read(file);}
-  function exportWorkspace(){return store().backup();}
+  function exportWorkspace(options){return store().backup(options);}
 
   // ── fichier « valeur » : UN FICHIER PAR SYMBOLE ───────────────
   // data/drawings/<SYM>.json →
@@ -202,7 +243,7 @@ window.TD = (() => {
   }
   /** Charge le fichier valeur d'un symbole (null si absent). */
   function loadValueFile(sym) {
-    return getSave("drawings/" + sym + ".json").catch(() => null);
+    return getSave("drawings/" + sym + ".json");
   }
   /** Enregistre le fichier valeur entier (moteur 8805). */
   function saveValueFile(sym, obj) {
@@ -214,7 +255,7 @@ window.TD = (() => {
     const tfs = isCrypto(sym, cls) ? TF_CRYPTO : TF_STOCK;
     const obj = emptyValueFile(sym);
     return Promise.all(tfs.map(tf =>
-      getSave("drawings/" + sym + "__" + tf + ".json").catch(() => null)
+      getSave("drawings/" + sym + "__" + tf + ".json")
         .then(j => {
           // fichiers legacy (par TF) → dessins partagés (clé « * »,
           // 12/11/2026) — fusion dédupliée par id
@@ -226,10 +267,9 @@ window.TD = (() => {
           }
         })
     )).then(() => {
-      // Le fichier par symbole est créé TOUJOURS (même vide) : le
-      // prochain chargement le trouve (200) et cette recherche des
-      // fichiers legacy ne se refait plus. Legacy présent → migré.
-      return saveValueFile(sym, obj).catch(() => null);
+      // Merely opening a chart must not create an empty persistent file.
+      // A real deletion still writes an empty canonical file as a tombstone.
+      if (obj.tf["*"]?.length) return saveValueFile(sym, obj);
     }).then(() => obj);
   }
 
@@ -245,9 +285,9 @@ window.TD = (() => {
   return {
     TF_STOCK, TF_CRYPTO, TF_FOREX,
     dataRoot, fetchJson,
-    isCrypto, isIndex, isForex, isBitstamp, mapCrypto, mapForex,
+    cryptoListing, restoredClass, marketInterval, isCrypto, isIndex, isForex, isBitstamp, mapCrypto, mapForex,
     search, yahoo, binance,
-    loadCandles, loadQuotes, alphaKey, alphaKeyReady, alphaKeyMode:alphaVault.mode, setAlphaKey, testAlphaKey, postSave, getSave, exportWorkspace, applyWorkspaceRestore:changes=>store().applyRestore(changes),
+    loadCandles, loadQuotes, alphaKeyReady, alphaKeyMode:alphaVault.mode, setAlphaKey, testAlphaKey, postSave, getSave, exportWorkspace, applyWorkspaceRestore:changes=>store().applyRestore(changes),
     legacyWatchlistBackup:()=>store().legacyWatchlistBackup(), recoverInvalidLegacyWatchlist:preview=>store().recoverInvalidLegacyWatchlist(preview), tsFr,
     emptyValueFile, loadValueFile, saveValueFile, migrateValueFile
   };
