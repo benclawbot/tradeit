@@ -16,7 +16,7 @@ export async function syntheticProvider(input){
   // No fallback to the internet, even if the production worker adds a provider.
   return new Response('No synthetic provider for this endpoint',{status:404});
 }
-export async function originFixture({publicResearchFixture}={}){
+export async function originFixture(){
   // Each browser test models a separate app/Worker isolate. Sharing the entry
   // module would also share its per-client budget across unrelated origins.
   const {default:worker}=await import('../dist/server/index.js?fixture='+String(++originSerial));
@@ -25,8 +25,7 @@ export async function originFixture({publicResearchFixture}={}){
   const server=http.createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://127.0.0.1:'+server.address().port);let response;
-      if(publicResearchFixture&&url.pathname.startsWith('/public-research/'))response=await publicResearchFixture(url);
-      else if(previous && url.pathname==='/sw.js'){
+      if(previous && url.pathname==='/sw.js'){
         // A pre-existing installed release: must be replaced by the actual built SW.
         response=new Response("self.addEventListener('install',e=>e.waitUntil(caches.open('tradeit-shell:/:legacy-smoke').then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));",{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store','Service-Worker-Allowed':'/'}});
       }else if(shellUnavailable)response=new Response('Synthetic outage',{status:503});

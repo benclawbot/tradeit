@@ -1,7 +1,9 @@
-import {mkdir, writeFile, readFile, readdir, copyFile} from "node:fs/promises";
+import {mkdir, writeFile, readFile, readdir, copyFile, rm} from "node:fs/promises";
 import {basename, relative, resolve} from "node:path";
 const dist = resolve("dist");
 const out = resolve(dist, "server");
+// Clear only generated Worker files so removed modules cannot ship in a rebuild.
+await rm(out,{recursive:true,force:true});
 await mkdir(out,{recursive:true});
 await mkdir(resolve(dist,".openai"),{recursive:true});
 const assetEntries = [];
@@ -24,9 +26,6 @@ await writeFile(resolve(out,"assets.mjs"),"export const assets=Object.assign(Obj
 await copyFile("server/entry.mjs",resolve(out,"index.js"));
 await copyFile("server/market.mjs",resolve(out,"market.mjs"));
 await copyFile("server/relay-guard.mjs",resolve(out,"relay-guard.mjs"));
-await copyFile("dist/js/public-research-data.js",resolve(out,"public-research-data.js"));
-const researchSource=(await readFile("server/public-research.mjs","utf8")).replace("../dist/js/public-research-data.js","./public-research-data.js");
-await writeFile(resolve(out,"public-research.mjs"),researchSource);
 // Standalone/public repository builds do not contain a Site identity.
 // The Sites packaging helper separately validates the tracked deployment manifest.
 try { await copyFile(".openai/hosting.json",resolve(dist,".openai/hosting.json")); }

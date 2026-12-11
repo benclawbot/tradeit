@@ -3266,7 +3266,7 @@
         const c=researchChart();
         return c&&replayTarget?.id===c.paneId?{...c,bars:replayTarget.pane.chart.getDataList().slice(),replaying:true}:c;
       },
-      watchlist:()=>({name:state.watchNames[state.wlActive],symbols:state.watchlist.map(w=>({...w})),quotes:{...state.quotes}}),
+      watchlist:()=>({name:state.watchNames[state.wlActive],symbols:state.watchlist.map(w=>({...w}))}),
       candles:(sym,cls,interval)=>TD.loadCandles(sym,cls,interval),
       backup:()=>TD.exportWorkspace(),
       previewTransfer:(doc,label)=>{
@@ -3275,7 +3275,6 @@
         return workspaceRestore.preview(doc,label);
       },
       announce:message=>msg(message),
-      openSymbol:(sym,name,cls)=>{if($("#research").open)$("#research").close();showValue(sym,name,cls);document.dispatchEvent(new CustomEvent("tradeit:chart-selected"));},
       restoreLayout:async layout=>{
         if(layoutTimer){clearTimeout(layoutTimer);layoutTimer=null;}
         await saveWorkspace("layout.json",JSON.stringify(layout));location.reload();

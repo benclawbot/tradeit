@@ -58,23 +58,18 @@ Use **Data settings → Workspace backup → Export workspace** to download the 
 
 An Alpha Vantage key is session-only by default. Choose **Remember on this device** to keep it in that browser. A key is sent directly to Alpha Vantage when needed, not to TradeIt’s server. Safari and the iPad Home Screen app use separate storage. **Test saved key** verifies the connection without revealing the key.
 
-## Research without paid data
-
-Open **Explore** from the bottom navigation on a phone or from the desktop toolbar. The screener starts on the current watchlist; use **Filters** to refine it, or switch to **Companies & events** or **Market data**. The chart has dedicated **Replay**, **Studies**, and **Paper** controls:
+## Chart tools and workspace exports
 
 - **Replay**: tap a historical candle or use the start slider, then play, pause, step and return to the latest bars without opening another chart.
 - **Studies → Strategy Tester**: run a test and review the report’s metrics and fills. The same menu holds comparison, chart studies, alerts and the local indicator editor.
-- **Paper**: open a simulated ticket and review local positions and fills. Not linked to real trading or the Portfolio; no fills while the chart is in replay.
 - **Data settings → Workspace export & transfer** (under **⋯** on mobile): local watchlist and candle export, plus selective workspace transfer.
 
 | Area | What you can do |
 | --- | --- |
-| Study | Screen your local watchlist cache by price, change and daily SMA20. Optionally request daily history for up to 12 symbols. Export the selected watchlist as TXT or native candle data as CSV; transfer selected workspace categories in a local backup. |
+| Workspace exports | Export the selected watchlist as TXT or native candle data as CSV; transfer selected workspace categories in a local backup. |
 | Chart tools | Compare performance on a common base, calculate ratios or spreads, and pin a normalized comparison to the native chart. Save a named two-pane layout, reuse its studies, mark risk/reward, and organize chart objects. Heikin Ashi uses synthetic candle values; the price-volume view is estimated from OHLCV, not bid/ask footprint data. |
-| Replay and practice | Step through past bars, test one of the included strategies with next-open fills and configurable fees, or practice with a local simulated order ledger. No real orders. |
+| Replay and backtesting | Step through historical bars and test an included strategy with next-open fills and configurable fees. |
 | Alerts | Combine up to three price, moving average, RSI, or trendline conditions. Fire once or on re-entry when TradeIt is open and visible. Closed-app delivery is not enabled. |
-| Company research | Browse SEC statements and filings, the BLS calendar, and recent Federal Reserve releases. SEC financials cover reporting issuers and data as filed; local SEC JSON files can be used if the live public service is unavailable. |
-| Market data | Start a public Kraken crypto stream, request supported Coinbase history with custom aggregation, or view Deribit BTC/ETH options data where available. For regular versus extended equity sessions, open your own session-labeled CSV. No exchange subscriptions or paid feeds are required by these tools. ECB FX fixings are not live FX. |
 | Indicator editor | Save small on-device Pine-style indicators using OHLC, volume, SMA, EMA or RSI. This is not a full Pine compiler or access to the TradingView community library. |
 
 ## Portfolio
