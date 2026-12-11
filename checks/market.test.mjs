@@ -8,7 +8,7 @@ async function provider(url,opts){const u=new URL(url);calls.push(u);assert.equa
 const h=createMarket(provider),req=async(p,method='GET')=>h(new Request('https://test.invalid'+p,{method}));let r;
 assert.equal(await req('/account'),null);for(const p of ['/q/%2Fetc','/b/AB%3FX','/q/AAPL?range=forever','/b/BTCUSD?interval=1wk','/b/BTCUSD?limit=-1','/s?q=%3F','/wl?s=AAPL,,MSFT','/q/AAPL?interval=constructor','/tv?s=%5B'])assert.equal((await req(p)).status,400,p);
 assert.equal((await req('/q/AAPL','POST')).status,405);assert.equal(calls.length,0);
-let q=await(await req('/q/AAPL?interval=4h&range=max')).json();assert.equal(q.range,'1y');assert.equal(q.source,'yahoo');assert.deepEqual(q.bars,[{t:base,o:11,h:16,l:9,c:16,v:10},{t:base+14400,o:14,h:14,l:14,c:14,v:5}]);assert.equal(q.asOf,base+14400);assert(calls.find(u=>u.hostname.startsWith('query2')&&u.searchParams.get('interval')==='1h'));
+let q=await(await req('/q/AAPL?interval=4h&range=max')).json();assert.equal(q.range,'1y');assert.equal(q.source,'yahoo');assert.deepEqual(q.meta,{symbol:'AAPL',exchangeName:'NMS'});assert.deepEqual(q.bars,[{t:base,o:11,h:16,l:9,c:16,v:10},{t:base+14400,o:14,h:14,l:14,c:14,v:5}]);assert.equal(q.asOf,base+14400);assert(calls.find(u=>u.hostname.startsWith('query2')&&u.searchParams.get('interval')==='1h'));
 assert.equal((await(await req('/q/AAPL?interval=4h&range=max','HEAD')).text()).length,0);
 q=await(await req('/wl?s=AAPL&x=BTCUSD,BTCUSDT')).json();assert.equal(q.quotes.AAPL.p,14);assert.equal(q.quotes.BTCUSD.p,12);assert.equal(q.quotes.BTCUSDT.t,ts[1]);
 q=await(await req('/tv?s=AAPL')).json();assert.equal(q.perf.w,-.034);assert.equal(q.change,.025);assert.equal(q.tv,'NASDAQ:AAPL');
