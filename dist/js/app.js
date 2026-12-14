@@ -467,6 +467,7 @@
     tf.addEventListener("change", () => {
       if (!tfList(id).includes(tf.value)) return;   // valeur vide/invalide → ignoré
       clearActiveRange(id);
+      p.pendingRange=null; p.pendingRangeAll=false;
       p.interval = tf.value;
       updateTfSelect(id);
       loadPane(id);
@@ -1087,7 +1088,7 @@
       b.classList.toggle("hidden",!list.includes(b.dataset.tf));
       b.classList.toggle("on", b.dataset.tf === p.interval);
     });
-    $("#ddtype"+id)?.classList.toggle("hidden",TD.isForex(p.sym,p.cls));
+    $("#ddtype"+id)?.classList.toggle("hidden",TD.isForex(p.sym,p.cls)&&!window.TradeItForex?.isIntraday(p.interval));
   }
 
   function setPaneStatus(id, text, cls) {
@@ -1340,6 +1341,8 @@
   function clearActiveRange(id) { setActiveRange(id, NaN); }
 
   function tfForRange(id, kind) {
+    const p=state.panes[id];
+    if(kind==="30"&&TD.isForex(p.sym,p.cls))return "1h";
     const crypto = state.panes[id].cls === "crypto";
     return kind === "30" ? "30m" : kind === "H" ? "1h" : kind === "h" ? "4h" : kind === "d" ? "1d"
       : kind === "w" ? (crypto ? "1w" : "1wk")
@@ -1654,7 +1657,7 @@
     const p = state.panes[id];
     if (!p || !DTYPES.includes(type)) return;
     p.dtype = type;
-    if (TD.isForex(p.sym,p.cls)) type = "area";
+    if (TD.isForex(p.sym,p.cls)&&!window.TradeItForex?.isIntraday(p.interval)) type = "area";
     if (type === "area") {
       p.chart.setStyles({ candle: {
         type: "area",
@@ -1776,17 +1779,61 @@
     if(navigator.onLine===false)return false;
     const cfg=window.TradeItYahooChart?.config(p.sym,p.cls);
     if(!cfg)return false;
-    if(p.fallback?.dataset.src===cfg.link)return true;
+    if(p.fallback?.dataset.src===cfg.link&&p.fallback.dataset.interval===p.interval)return true;
     p.fallback?.remove();
-    const box=document.createElement("div"); box.className="stock-chart-fallback"; box.dataset.src=cfg.link;
+    const box=document.createElement("div"); box.className="stock-chart-fallback"; box.dataset.src=cfg.link; box.dataset.interval=p.interval;
+    const intradayFX=TD.isForex(p.sym,p.cls)&&!p.sym.includes(":")&&window.TradeItForex?.isIntraday(p.interval);
     const text=document.createElement("p");text.setAttribute("role","status");
-    text.textContent="TradeIt’s chart is unavailable for this symbol and timeframe. Open the interactive chart on Yahoo Finance.";
+    text.textContent=intradayFX ? p.interval.toUpperCase()+" candles are unavailable for this pair. ECB reference rates are daily only." : "TradeIt’s chart is unavailable for this symbol and timeframe. Open the interactive chart on Yahoo Finance.";
     if(cfg.approximate)text.append(" Yahoo Finance may use a different venue.");
     const bar=document.createElement("div");
     const link=document.createElement("a"); link.href=cfg.link; link.target="_blank"; link.rel="noopener noreferrer"; link.textContent="Open chart on Yahoo Finance ↗";
     const btn=document.createElement("button"); btn.type="button"; btn.textContent="Retry TradeIt chart";
     btn.onclick=()=>{if(!p.loading)loadPane(id);};
-    bar.append(link,btn);box.append(text,bar);p.el.parentElement.append(box);p.fallback=box;return true;
+    if(intradayFX){
+      const daily=document.createElement("button");daily.type="button";daily.textContent="Show daily ECB";
+      daily.onclick=()=>{
+        if(p.fallback!==box)return;
+        const tf=$("#tf"+id);tf.value="1d";tf.dispatchEvent(new Event("change",{bubbles:true}));
+      };
+      bar.append(daily);
+    }
+    bar.append(link,btn);
+    const stock= !TD.isForex(p.sym,p.cls) && !TD.isCrypto(p.sym,p.cls) && !TD.isIndex(p.sym);
+    if(stock){
+      const brief=document.createElement("p");
+      brief.textContent="Watchlist quotes can still work when chart history is down. Drawings need history.";
+      const local=document.createElement("details"),summary=document.createElement("summary");
+      summary.textContent="Add free chart data";
+      local.className="stock-history-options";
+      const settings=document.createElement("button");settings.type="button";settings.textContent="Use a free Alpha Vantage key";
+      settings.onclick=()=>$("#btn-data-settings").click();
+      const form=document.createElement("form"), note=document.createElement("p"), status=document.createElement("span");
+      note.textContent="Or load your own daily OHLC CSV for "+p.sym+". Its history stays on this device.";
+      const field=(caption,input)=>{const label=document.createElement("label");label.append(caption,input);return label};
+      const file=document.createElement("input");file.type="file";file.accept=".csv,text/csv";file.required=true;
+      const currency=document.createElement("input");currency.required=true;currency.placeholder="USD";currency.pattern="[A-Za-z]{3}";currency.maxLength=3;
+      const add=document.createElement("button");add.type="submit";add.textContent="Load CSV";
+      status.setAttribute("role","status");
+      form.append(note,field("Daily CSV",file),field("Quote currency",currency),add,status);
+      const exact=p.sym;
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(!file.files?.[0]||p.sym!==exact)return;
+        add.disabled=true;
+        try{
+          const f=file.files[0],store=window.TradeItLocalHistory;
+          if(f.size>800000)throw Error("Use a CSV smaller than 800 KB.");
+          const value=store.csv(await f.text(),exact,currency.value.trim().toUpperCase());
+          if(p.sym!==exact)return;
+          if(!store.remember(exact,"1d",value,true))throw Error("Couldn’t store chart history on this device.");
+          p.interval="1d";updatePaneHead(id);updateTfSelect(id);saveLayoutSoon();loadPane(id);
+        }catch(err){status.textContent=err.message||"Could not load this file.";}
+        finally{add.disabled=false;}
+      };
+      local.append(summary,settings,form);box.append(text,brief,bar,local);
+    }else box.append(text,bar);
+    p.el.parentElement.append(box);p.fallback=box;return true;
   }
 
   function refreshPositionLine(p) {
@@ -1800,7 +1847,17 @@
   window.addEventListener("tradeit:portfolio-changed",refreshPositionLines);
   window.addEventListener("storage",ev=>{if(ev.key===null||ev.key===window.TradeItPortfolioChartPosition?.key)refreshPositionLines();});
 
-  const chartFeed = window.TradeItChartFeed.create({load:(...args)=>TD.loadCandles(...args)});
+  const chartFeed = window.TradeItChartFeed.create({load:async(sym,cls,interval)=>{
+    const local=window.TradeItLocalHistory;
+    const stock=!TD.isForex(sym,cls)&&!TD.isCrypto(sym,cls);
+    const cached=stock?local?.get(sym,interval):null;
+
+    try{
+      const data=await TD.loadCandles(sym,cls,interval);
+      if(stock)local?.remember(sym,interval,data);
+      return data;
+    }catch(error){if(cached)return cached;throw error;}
+  }});
   async function loadPane(id) {
     const p = state.panes[id];
     if (!p.sym) return;
@@ -1816,7 +1873,7 @@
     setPriceContext(id,null,"Loading price…");
     setPaneStatus(id, "loading…");
     const feed = await chartFeed.request(p,sym,cls,interval,{
-      retry:crypto||forex, onRetry:()=>setPaneStatus(id,"retry…")
+      retry:crypto||(forex&&!window.TradeItForex?.isIntraday(interval)), onRetry:()=>setPaneStatus(id,"retry…")
     });
     if (!feed.current()) return;
     if (feed.kind === "unavailable") {
@@ -1830,6 +1887,7 @@
       }
       const message = navigator.onLine===false ? "You’re offline. Reconnect to load this chart."
         : sym.includes(":") ? "No history for this venue and interval. Try another timeframe."
+        : forex&&window.TradeItForex?.isIntraday(interval) ? "Intraday FX is unavailable. Select D for the daily ECB rate."
         : forex ? "No ECB reference rates for this pair and interval."
         : "No market data for this symbol and interval. Check your connection or try another timeframe.";
       showChartIssue(id,message);
@@ -1857,7 +1915,7 @@
         applyRangeZoom(id, days);
       }
       setPriceContext(id,window.TradeItChartFeed.priceLine(meta,bars.at(-1),interval,cls));
-      setPaneStatus(id,"Native chart");
+      setPaneStatus(id,meta.imported?"Imported chart":meta.cached?"Saved chart · not live":"Native chart");
       state.lastUpdate = Date.now();
       stamp();
       try { await loadDrawings(id); }

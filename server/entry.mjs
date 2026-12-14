@@ -12,7 +12,7 @@ const security = {
   "X-Content-Type-Options":"nosniff",
   "Referrer-Policy":"no-referrer",
   "X-Frame-Options":"SAMEORIGIN",
-  "Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://www.alphavantage.co https://data-api.binance.vision https://www.bitstamp.net https://api.exchange.coinbase.com https://scanner.tradingview.com https://api.frankfurter.dev; frame-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
+  "Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://www.alphavantage.co https://data-api.binance.vision https://www.bitstamp.net https://api.exchange.coinbase.com https://scanner.tradingview.com https://api.frankfurter.dev https://api.kraken.com; frame-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'"
 };
 export default {
   async fetch(request, env, ctx) {

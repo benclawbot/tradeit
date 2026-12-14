@@ -1,9 +1,9 @@
 /* Direct fallback for public, read-only exchange market data. Never sends cookies or credentials. */
 (function(root){'use strict';
- const allowed=new Set(['data-api.binance.vision','www.bitstamp.net','api.exchange.coinbase.com','scanner.tradingview.com']);
+ const allowed=new Set(['data-api.binance.vision','www.bitstamp.net','api.exchange.coinbase.com','scanner.tradingview.com','api.kraken.com']);
  const steps={'1m':60,'3m':180,'5m':300,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400,'6h':21600,'8h':28800,'12h':43200,'1d':86400,'3d':259200,'1w':604800,'1M':0};
  const num=x=>x==null||x===''||!Number.isFinite(+x)?null:+x,fail=()=>{throw Error('Public market data are unavailable for this symbol or interval.');};
- async function get(host,path,params){if(!allowed.has(host))fail();const u=new URL('https://'+host+path);for(const [k,v]of Object.entries(params))u.searchParams.set(k,v);const c=new AbortController(),timer=setTimeout(()=>c.abort(),4800);
+ async function get(host,path,params,timeout=4800){if(!allowed.has(host))fail();const u=new URL('https://'+host+path);for(const [k,v]of Object.entries(params))u.searchParams.set(k,v);const c=new AbortController(),timer=setTimeout(()=>c.abort(),timeout);
  try{const r=await fetch(u.href,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer',mode:'cors',redirect:'error'});if(!r.ok)fail();const max=3_000_000;if(Number(r.headers?.get('Content-Length'))>max){await r.body?.cancel().catch(()=>{});fail();}
  const stream=r.body?.getReader();if(!stream)fail();const chunks=[];let size=0;try{while(true){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>max){await stream.cancel().catch(()=>{});fail();}chunks.push(value);}}finally{stream.releaseLock();}
  const bytes=new Uint8Array(size);let off=0;for(const chunk of chunks){bytes.set(chunk,off);off+=chunk.byteLength;}return JSON.parse(new TextDecoder().decode(bytes));}finally{clearTimeout(timer);}}
@@ -40,5 +40,19 @@
  let id=qualified?s:stocks[s];if(!id){const rec=(root.TradeItStockDirectory||[]).find(r=>r[0]===s),venue=rec&&({Nasdaq:'NASDAQ',NYSE:'NYSE',CBOE:'CBOE',OTC:'OTC'})[rec[2]];if(venue)id=venue+':'+s.replace(/-([AB])$/,'.$1');}if(!id){const m=/^([A-Z0-9]+)\.(SW|PA|DE|L|MI|TO)$/.exec(s);if(m)id=({SW:'SIX',PA:'EURONEXT',DE:'XETR',L:'LSE',MI:'MIL',TO:'TSX'})[m[2]]+':'+m[1];else if(/^[A-Z]{6}=X$/.test(s))id='FX_IDC:'+s.slice(0,-2);else if(/USDT$/.test(s))id='BINANCE:'+s;else if(/^[A-Z0-9]{2,10}(USD|BTC)$/.test(s))id='BITSTAMP:'+s;}
  if(!id)fail();const j=await get('scanner.tradingview.com','/symbol',{symbol:id,fields:'name,description,exchange,type,currency,close,change,time,volume,average_volume_30d_calc,market_cap_basic,price_earnings_ttm,earnings_per_share_diluted_ttm,sector,industry,country,high_52_week,low_52_week,Perf.W,Perf.1M,Perf.YTD,Perf.Y'});if(!j.name&&!j.description||qualified&&j.name?.toUpperCase()!==id.split(':')[1])fail();
  const pct=k=>num(j[k])===null?null:num(j[k])/100;return {ok:true,source:'tradingview',t:num(j.time)>0&&num(j.time)<1e11?Math.floor(+j.time):null,tv:id,url:'https://www.tradingview.com/symbols/'+id.replace(':','-')+'/',ticker:j.name||s,name:j.description||s,exchange:j.exchange||id.split(':')[0],currency:j.currency||'',type:j.type||'',price:num(j.close),change:pct('change'),volume:num(j.volume),avgVolume:num(j.average_volume_30d_calc),marketCap:num(j.market_cap_basic),pe:num(j.price_earnings_ttm),eps:num(j.earnings_per_share_diluted_ttm),sector:j.sector||'',industry:j.industry||'',country:j.country||'',high52:num(j.high_52_week),low52:num(j.low_52_week),perf:{w:pct('Perf.W'),m:pct('Perf.1M'),ytd:pct('Perf.YTD'),y:pct('Perf.Y')},facts:[]};}
- root.TradeItBrowserMarket=Object.freeze({crypto,cryptoQuote,info});
+ // Direct cash markets from Kraken's AssetPairs list. Require the matching
+ // result key, including legacy Z-prefixed names. Never proxy FX with a token.
+ const cashPairs=Object.freeze({
+   AUDJPY:'AUDJPY',AUDUSD:'AUDUSD',EURAUD:'EURAUD',EURCAD:'EURCAD',
+   EURCHF:'EURCHF',EURGBP:'EURGBP',EURJPY:'EURJPY',USDCHF:'USDCHF',
+   EURUSD:'ZEURZUSD',GBPUSD:'ZGBPZUSD',USDCAD:'ZUSDZCAD',USDJPY:'ZUSDZJPY'
+ });
+ async function krakenFX(pair,interval){
+   if(!Object.hasOwn(cashPairs,pair)||!['1h','4h'].includes(interval))fail();
+   const data=await get('api.kraken.com','/0/public/OHLC',{pair,interval:interval==='1h'?60:240},12000);
+   const rows=data?.result?.[cashPairs[pair]];
+   if(!Array.isArray(data?.error)||data.error.length||!Array.isArray(rows))fail();
+   return rows;
+ }
+ root.TradeItBrowserMarket=Object.freeze({crypto,cryptoQuote,info,krakenFX});
 })(window);

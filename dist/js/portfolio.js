@@ -35,6 +35,9 @@ function remaining(held,sold,date){
  throw Error('Sale exceeds recorded holdings on '+date+'. Add the missing buys or correct the quantity.');
 }
 const byDate=(a,b)=>a.date.localeCompare(b.date);
+const priced=k=>trade(k)||k==='mark';
+const markDate=e=>e.quoteDate===undefined?e.date:e.quoteDate;
+const markSource=e=>e.kind==='mark'?(e.quoteSource||(e.source==='Chart close'?'Chart close':'Entered mark')):'Trade price';
 function verifiedListing(name){
  if(typeof name!=='string')return null;
  const plain=root.TradeItPortfolioChartPosition?.candidate(name);
@@ -137,9 +140,8 @@ function calculate(book,asOf=today(),listing=null){
   if(k==='deposit'||k==='withdraw'){const flow=(k==='deposit'?1:-1)*a;flows+=flow;cash+=flow}
   if(k==='dividend'){cash+=a;dividends+=a}
   if(k==='fee'){cash-=a;fees+=a;standaloneFees+=a}
-  if(trade(k)||k==='mark'){
-   h.price=a;h.markDate=e.quoteDate===undefined?e.date:e.quoteDate;
-   h.source=k==='mark'?(e.quoteSource||(e.source==='Chart close'?'Chart close':'Entered mark')):'Trade price';
+  if(priced(k)){
+   h.price=a;h.markDate=markDate(e);h.source=markSource(e);
   }
   if(k==='buy'){
    const held=(balances.get(symbol)||0n)+units(q);
@@ -365,7 +367,6 @@ function mount(host,hooks={}){
    let request=0,fxRequest=0,lookupTimer=null,editedAmount=!!old.id,editedCurrency=!!old.id,savedFX=old.fxRate?{rate:old.fxRate,date:old.fxDate,source:old.fxSource}:null,submitting=false;
    const alive=()=>!disposed&&epoch===formEpoch;
    const ticker=()=>symbol.value.trim().toUpperCase(),curr=()=>quoteCurrency.value.trim().toUpperCase();
-   const priced=k=>trade(k)||k==='mark';
    let selectedSymbol=ticker(),previousKind=kind.value,identity=names.proof(ticker()),observation=null;
    let amountVersion=0,currencyVersion=0;
    if(old.kind==='mark'&&(old.quoteSource||old.source==='Chart close')){
@@ -568,7 +569,20 @@ function mount(host,hooks={}){
   }
   const symbols=[...new Set(book.entries.map(e=>names.name(e.symbol)).filter(Boolean))].sort();if(!symbols.includes(assetFilter))assetFilter='';
   const filter=field(body,'Filter transactions by asset',select([['','All transactions (including cash)'],...symbols.map(s=>[s,s])],assetFilter));filter.onchange=()=>{assetFilter=filter.value;remove=null;draw()};
-  if(assetFilter){body.append(el('h3',assetFilter+' transactions'));const h=summary().holdings.find(h=>h.symbol===assetFilter);if(h){note('Average cost '+money(h.average)+' · '+h.source+' '+(h.markDate||'date unknown')+' · Last valuation per unit in '+book.base+' · '+money(h.price));body.append(btn('Add valuation mark',()=>{edit={symbol:assetFilter,kind:'mark'};draw()}));}}
+  const rows=book.entries.filter(e=>!assetFilter||names.name(e.symbol)===assetFilter).reverse().sort((a,b)=>byDate(b,a));
+  if(assetFilter){
+   body.append(el('h3',assetFilter+' transactions'));
+   // Reuse the chart's native basis. A later mark may use a different
+   // currency; never back-convert historical costs with its FX rate.
+   const asOf=today(),buy=rows.find(e=>e.date<=asOf&&e.kind==='buy');
+   const position=buy&&nativePosition(book,assetFilter,fx(buy,book.base).currency,asOf,names.proof(assetFilter));
+   if(position){
+    const last=rows.find(e=>e.date<=asOf&&priced(e.kind));
+    const average=finite(position.average)?fmt(position.average,8)+' '+position.currency+' per unit':'unavailable (check purchase currencies)';
+    note('Average cost '+average+' · Last valuation per unit '+fmt(last.amount,8)+' '+fx(last,book.base).currency+' · '+markSource(last)+' '+(markDate(last)||'date unknown'));
+    body.append(btn('Add valuation mark',()=>{edit={symbol:assetFilter,kind:'mark'};draw()}));
+   }
+  }
   body.append(btn('Add entry',()=>{edit=assetFilter?{symbol:assetFilter,kind:'buy'}:{};draw()}));
   const marks=chartMarks(book,chart,assetFilter);
   if(marks.length){
@@ -581,7 +595,7 @@ function mount(host,hooks={}){
    }));
   }
   note('Entries are applied by date, then insertion order within each day. Marks update valuations only and do not move cash.');
-  for(const e of book.entries.filter(e=>!assetFilter||names.name(e.symbol)===assetFilter).reverse().sort((a,b)=>b.date.localeCompare(a.date))){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+fmt(e.amount,8)+' '+(e.quoteCurrency||e.currency||book.base)+(e.fee?' · Fee '+fmt(e.fee,8)+' '+(e.quoteCurrency||e.currency||book.base):'')));
+  for(const e of rows){const row=el('article');row.append(el('strong',e.date+' · '+e.kind+(e.symbol?' · '+e.symbol:'')),el('p',(trade(e.kind)?fmt(e.qty,8)+' × ':'')+fmt(e.amount,8)+' '+(e.quoteCurrency||e.currency||book.base)+(e.fee?' · Fee '+fmt(e.fee,8)+' '+(e.quoteCurrency||e.currency||book.base):'')));
    if(remove===e.id)row.append(el('p','Permanently delete this entry?'),btn('Confirm deletion',()=>save({...book,entries:book.entries.filter(x=>x.id!==e.id)},'Entry deleted.')),btn('Keep entry',()=>{remove=null;draw()}));
    else row.append(btn('Edit',()=>{edit=e;remove=null;draw()}),btn('Delete',()=>{remove=e.id;draw()}));body.append(row)}
  }

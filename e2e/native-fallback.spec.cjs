@@ -41,3 +41,32 @@ test('the Yahoo Finance link describes its drawing limits and native tools retur
  await expect(line).toBeVisible();
  await expect(line).toBeEnabled();
 });
+
+test('a bounded on-device CSV restores chart tools during a stock history outage',async({page,site,isMobile})=>{
+ await page.addInitScript(()=>{
+   const real=window.fetch.bind(window);
+   window.fetch=(input,opts)=>{
+     const url=new URL(typeof input==='string'?input:(input.url??input),location.href);
+     if(url.origin===location.origin&&url.pathname==='/q/AAPL')
+       return Promise.resolve(Response.json({error:'Synthetic native-feed outage'},{status:503}));
+     return real(input,opts);
+   };
+ });
+ await page.goto(site.url);
+ await expect(page.locator('#stA')).toHaveText('Native chart');
+ if(isMobile)await page.locator('#mob-nav [data-dest="watch"]').click();
+ else if(!await page.locator('#wl-list').isVisible())await page.locator('#btn-wl').click();
+ await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
+ const blank=page.locator('#paneA .stock-chart-fallback');
+ await expect(blank).toBeVisible();
+ await blank.getByText('Add free chart data',{exact:true}).click();
+ await blank.getByLabel('Daily CSV').setInputFiles({name:'sample.csv',mimeType:'text/csv',
+   buffer:Buffer.from('Date,Open,High,Low,Close\n2026-11-30,100,102,99,101\n2026-12-01,101,104,100,103\n')});
+ await blank.getByLabel('Quote currency').fill('USD');
+ await blank.getByRole('button',{name:'Load CSV'}).click();
+ await expect(page.locator('#stA')).toHaveText('Imported chart');
+ await expect(page.locator('#price-context-A')).toContainText('Device CSV');
+ await expect(blank).toHaveCount(0);
+ await page.reload();
+ await expect(page.locator('#stA')).toHaveText('Imported chart');
+});

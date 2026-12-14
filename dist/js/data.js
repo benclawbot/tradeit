@@ -3,7 +3,7 @@ window.TD = (() => {
   "use strict";
 
   const TF_STOCK = ["15m", "30m", "1h", "4h", "1d", "1wk", "1mo"];
-  const TF_FOREX = ["1d","1wk","1mo"];
+  const TF_FOREX = ["1h","4h","1d","1wk","1mo"];
   const TF_CRYPTO = ["15m", "30m", "1h", "4h", "1d", "1w", "1M"];
   const DATA_PREFIX = "tradeit.workspace.v1:";
   function dataRoot() { return ""; }
@@ -168,7 +168,7 @@ window.TD = (() => {
   async function loadCandles(sym, cls, interval, {keylessOnly=false}={}) {
     const crypto = isCrypto(sym,cls);
     interval=marketInterval(crypto?"crypto":cls,interval);
-    if (isForex(sym,cls) && !sym.includes(":") && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval));
+    if (isForex(sym,cls) && !sym.includes(":") && window.TradeItForex) return marketBars(await window.TradeItForex.candles(sym,interval,yahoo),sym);
     if(sym.includes(":")){
       if(crypto&&window.TradeItBrowserMarket)return marketBars(await window.TradeItBrowserMarket.crypto(mapCrypto(sym),interval,1000),sym);
       if(cls==="stock"||cls==="etf"){

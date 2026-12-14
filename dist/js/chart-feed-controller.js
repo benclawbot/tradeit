@@ -60,10 +60,10 @@
     const dt=Number(meta.asOf),stamp=Number.isFinite(dt)&&dt>0&&dt<1e11?new Date(dt*1000).toISOString():null;
     const date=stamp?(meta.referenceOnly?stamp.slice(0,10):stamp.slice(0,10)+" "+stamp.slice(11,16)+" UTC"):"time unknown";
     const unit=({ "1d":"Daily","1w":"Weekly","1wk":"Weekly","1M":"Monthly","1mo":"Monthly" })[interval]||interval;
-    const label=meta.referenceOnly?"Reference rate":unit+" candle";
+    const label=meta.referenceOnly?"Reference rate":meta.imported?"Imported "+unit.toLowerCase()+" history":meta.cached?"Saved "+unit.toLowerCase()+" history · not live":unit+" candle";
     const price=formatPrice(bar.close,meta.referenceOnly?"forex":market);
     return {price:price+(price!=="—"&&meta.currency?" "+meta.currency:""),label,source,date,
-      detail:meta.referenceOnly?"Provider observation date; not a tradable live quote.":"Latest candle close value. Time is the provider’s bar start, not the last trade; the open candle may still change."};
+      detail:meta.imported?"Your local CSV; this is historical, not a current quote.":meta.cached?"Last successful chart history. Prices are not refreshed.":meta.referenceOnly?"Provider observation date; not a tradable live quote.":"Latest candle close value. Time is the provider’s bar start, not the last trade; the open candle may still change."};
   }
   root.TradeItChartFeed = Object.freeze({ create, priceLine, priceDigits, formatPrice, quoteDetails });
 })(typeof window === "undefined" ? globalThis : window);

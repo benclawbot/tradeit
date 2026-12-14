@@ -33,9 +33,9 @@ Open the app and search for a ticker, company name or currency pair such as **EU
 
 | Market | What the chart shows |
 | --- | --- |
-| Stocks & ETFs | Native charts are tried first, whether or not you have an API key. For supported daily, weekly and monthly symbols, you can add your own Alpha Vantage key in **Settings** as a fallback. If native data is unavailable, a supported symbol can open in an embedded TradingView chart; TradeIt’s native drawings and indicators do not apply to that view. |
+| Stocks & ETFs | Native charts are tried first. During an outage, open the interactive Yahoo Finance chart, add a free personal Alpha Vantage key for supported daily/weekly/monthly history, or import a daily OHLC CSV. Previously loaded history may be shown as saved, not live. TradeIt drawings need a native chart. |
 | Crypto | Price candles for supported exchange pairs. The app preserves explicit venues and never substitutes a different quote currency. Available history depends on the exchange feed. |
-| FX | ECB reference rates via [Frankfurter](https://frankfurter.dev/), not live bid/ask prices. Daily points show published fixings; weekly and monthly points show the last available fixing in each period. There are no invented intraday ranges or volumes. |
+| FX | Daily, weekly and monthly charts show labeled ECB reference observations via [Frankfurter](https://frankfurter.dev/). 1H and 4H use genuine OHLC from Yahoo Finance or the exact fiat pair on [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) where available. Unsupported intervals offer the daily view or the external Yahoo chart, not fabricated bars. |
 
 ## Bring your watchlists
 
@@ -116,3 +116,7 @@ The public relay bounds request budgets and coalesces identical requests. Set a 
 - **Updates and keys:** The PWA matches the new app shell to its own assets without clearing local data. Data settings confirm whether the optional key is remembered on this device or active only until reload. If you previously lost a list, review any earlier local copy or restore a backup; an update does not recreate deleted browser storage.
 
 ![TradeIt chart after a fresh phone-landscape launch, with synthetic test candles](docs/screenshots/mobile-landscape.jpg)
+
+### Market-feed regression coverage
+
+Tests cover a stock feed outage, labeled saved/CSV history, exact-pair and interval validation for 1H/4H FX, the daily ECB fallback, and ticker-currency asset details with base-currency portfolio totals. The browser test scenarios include recovering a native chart from a local, synthetic CSV and preserving it across reload. Import a daily comma-separated Date, Open, High, Low, Close CSV (Volume optional) under **Add free chart data**. It stays on this device and never represents a live quote.
