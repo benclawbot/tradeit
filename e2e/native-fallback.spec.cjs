@@ -1,9 +1,7 @@
 const {test:base,expect}=require('playwright/test');
 const test=base.extend({site:async({},use)=>{const {originFixture}=await import('./worker-fixture.mjs');const site=await originFixture();try{await use(site)}finally{await site.close()}}});
 
-test('the embedded chart describes its drawing limits and native tools return after recovery',async({page,site,isMobile})=>{
- // Keep the external iframe blocked by the worker fixture. We are testing the
- // host app's response to an unavailable native feed, not TradingView itself.
+test('the Yahoo Finance link describes its drawing limits and native tools return after recovery',async({page,site,isMobile})=>{
  await page.addInitScript(()=>{
    window.tradeitFixtureBlockNative=true;
    const original=window.fetch.bind(window);
@@ -19,8 +17,11 @@ test('the embedded chart describes its drawing limits and native tools return af
  if(isMobile)await page.locator('#mob-nav [data-dest="watch"]').click();
  else if(!await page.locator('#wl-list').isVisible())await page.locator('#btn-wl').click();
  await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
- await expect(page.locator('#stA')).toHaveText('TradingView chart');
- await expect(page.locator('#paneA .stock-chart-fallback iframe')).toHaveCount(1);
+ await expect(page.locator('#stA')).toHaveText('Yahoo Finance chart');
+ const yahoo=page.locator('#paneA .stock-chart-fallback a');
+ await expect(yahoo).toHaveAttribute('href','https://finance.yahoo.com/quote/AAPL/chart/');
+ await expect(yahoo).toHaveAttribute('target','_blank');
+ await expect(page.locator('#paneA .stock-chart-fallback iframe')).toHaveCount(0);
  const draw=async()=>{
    if(await page.locator('#toolsmenu').evaluate(el=>el.classList.contains('collapsed'))){
      if(isMobile)await page.locator('#mob-nav [data-dest="draw"]').click();
@@ -28,7 +29,7 @@ test('the embedded chart describes its drawing limits and native tools return af
    }
  };
  await draw();
- await expect(page.getByText('Use the tools inside the TradingView chart.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Use the drawing tools in Yahoo Finance.',{exact:false})).toBeVisible();
  const line=page.locator('#toolsmenu').getByRole('button',{name:/horizontal line/i});
  await expect(line).not.toBeVisible();
  await page.evaluate(()=>window.tradeitFixtureBlockNative=false);

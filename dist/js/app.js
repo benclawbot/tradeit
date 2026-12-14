@@ -1772,25 +1772,21 @@
     syncChartTools(id);
   }
 
-  function stockWidget(p) {
-    const sym=TD.isCrypto(p.sym,p.cls)?TD.mapCrypto(p.sym):p.sym;
-    if (navigator.onLine===false || (!sym.includes(":") && (TD.isCrypto(sym,p.cls)||TD.isForex(sym,p.cls)))) return false;
-    const cfg=window.TradeItStockWidget?.config(sym,p.interval,document.documentElement.classList.contains("theme-light"));
+  function externalChart(p,id) {
+    if(navigator.onLine===false)return false;
+    const cfg=window.TradeItYahooChart?.config(p.sym,p.cls);
     if(!cfg)return false;
-    if(p.fallback?.dataset.src===cfg.embed)return true;
+    if(p.fallback?.dataset.src===cfg.link)return true;
     p.fallback?.remove();
-    const box=document.createElement("div"); box.className="stock-chart-fallback"; box.dataset.src=cfg.embed;
-    const frame=document.createElement("iframe"); frame.title=sym+" market chart from TradingView";
-    // allow-same-origin applies solely to the fixed external widget origin;
-    // never host a vendor-loader frame on the same origin as local app data.
-    frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox");
-    frame.referrerPolicy="no-referrer"; frame.src=cfg.embed;
+    const box=document.createElement("div"); box.className="stock-chart-fallback"; box.dataset.src=cfg.link;
+    const text=document.createElement("p");text.setAttribute("role","status");
+    text.textContent="TradeIt’s chart is unavailable for this symbol and timeframe. Open the interactive chart on Yahoo Finance.";
+    if(cfg.approximate)text.append(" Yahoo Finance may use a different venue.");
     const bar=document.createElement("div");
-    const link=document.createElement("a"); link.href=cfg.link; link.target="_blank"; link.rel="noopener noreferrer"; link.textContent="Open chart on TradingView";
-    const btn=document.createElement("button"); btn.type="button"; btn.textContent="Data settings";
-    btn.title="Review data sources for this chart";
-    btn.onclick=()=>document.getElementById("btn-data-settings")?.click();
-    bar.append(link,btn);box.append(frame,bar);p.el.parentElement.append(box);p.fallback=box;return true;
+    const link=document.createElement("a"); link.href=cfg.link; link.target="_blank"; link.rel="noopener noreferrer"; link.textContent="Open chart on Yahoo Finance ↗";
+    const btn=document.createElement("button"); btn.type="button"; btn.textContent="Retry TradeIt chart";
+    btn.onclick=()=>{if(!p.loading)loadPane(id);};
+    bar.append(link,btn);box.append(text,bar);p.el.parentElement.append(box);p.fallback=box;return true;
   }
 
   function refreshPositionLine(p) {
@@ -1825,17 +1821,17 @@
     if (!feed.current()) return;
     if (feed.kind === "unavailable") {
       p.loading=false;
-      if (((!crypto && !forex) || sym.includes(":")) && stockWidget(p)) {
+      p.chart.clearData();p.meta=null;
+      if (externalChart(p,id)) {
         syncChartTools(id);
-        setPriceContext(id,null,"Use TradingView’s toolbar · price time unknown");
-        setPaneStatus(id,"TradingView chart");
+        setPriceContext(id,null,"TradeIt price unavailable · external chart");
+        setPaneStatus(id,"Yahoo Finance chart");
         return;
       }
       const message = navigator.onLine===false ? "You’re offline. Reconnect to load this chart."
         : sym.includes(":") ? "No history for this venue and interval. Try another timeframe."
         : forex ? "No ECB reference rates for this pair and interval."
         : "No market data for this symbol and interval. Check your connection or try another timeframe.";
-      p.chart.clearData();p.meta=null;
       showChartIssue(id,message);
       setPriceContext(id,null,"Price unavailable · source and time unknown");
       setPaneStatus(id,message,"err");
@@ -2813,15 +2809,6 @@
     storeTickers(idx, next.tickers);
     watchCommit(false,undo);
   }
-  function watchTradeUrl(w) {
-    const url = new URL("https://www.tradingview.com/chart/");
-    const pair = w.id.replace(/[=]X$/,"");
-    const code = w.id.includes(":") ? window.TradeItStockWidget?.symbol(w.id) : w.cls === "forex" ? "FX_IDC:" + pair : w.cls === "crypto"
-      ? (TD.isBitstamp(w.id) ? "BITSTAMP:" : "BINANCE:") + w.id.replace(/[-/]/g,"")
-      : window.TradeItStockWidget?.symbol(w.id);
-    if (code) url.searchParams.set("symbol",code);
-    return url.href;
-  }
   function closeWithBackdrop(dialog) {
     let outside = false;
     dialog.addEventListener("pointerdown",e=>{outside=e.target===dialog;});
@@ -2963,12 +2950,16 @@
     const sep = () => content.append(document.createElement("hr"));
     sep();
     action("Add or edit price alert","◷",()=>window.TradeItWatchlistAlerts.open(id,state.quotes[id]?.p));
-    const external = document.createElement("a");
-    external.className="wl-menu-action";external.href=watchTradeUrl(w);
-    external.target="_blank";external.rel="noopener noreferrer";
-    external.append(document.createTextNode("Trade on TradingView"));
-    const indicator=document.createElement("span");indicator.textContent="↗";indicator.setAttribute("aria-hidden","true");
-    external.append(indicator);external.onclick=()=>dialog.close();content.append(external);
+    const yahoo=window.TradeItYahooChart?.config(w.id,w.cls);
+    if(yahoo){
+      const external = document.createElement("a");
+      external.className="wl-menu-action";external.href=yahoo.link;
+      external.target="_blank";external.rel="noopener noreferrer";
+      external.append(document.createTextNode("Open Yahoo Finance chart"));
+      if(yahoo.approximate)external.title="Yahoo Finance may use a different venue";
+      const indicator=document.createElement("span");indicator.textContent="↗";indicator.setAttribute("aria-hidden","true");
+      external.append(indicator);external.onclick=()=>dialog.close();content.append(external);
+    }
     action("Open chart","▧",()=>openTickerChart(w.id,w.name,w.cls));
     action("Open symbol details","▥",()=>{
       showValue(w.id,w.name,w.cls);

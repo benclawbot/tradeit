@@ -1112,9 +1112,9 @@ window.TDRAW = (() => {
     menuRefs.actions.classList.toggle("hidden",unavailable);
     menuRefs.notice.classList.toggle("hidden",!unavailable);
     if(unavailable){
-      menuRefs.title.textContent=current.fallback?"TradingView chart":"Chart unavailable";
+      menuRefs.title.textContent=current.fallback?"Yahoo Finance chart":"Chart unavailable";
       menuRefs.help.textContent=current.fallback?
-        "Use the tools inside the TradingView chart. Drawings made there aren’t saved in TradeIt.":
+        "Use the drawing tools in Yahoo Finance. Drawings made there aren’t saved in TradeIt.":
         "Retry the chart or choose a different symbol to use TradeIt drawings.";
     }
     Object.entries(menuRefs.toolBtns).forEach(([key,button])=>{

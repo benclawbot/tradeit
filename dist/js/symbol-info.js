@@ -188,9 +188,10 @@
         "</div>";
     }
     content.innerHTML = h;
-    link.href = (d && d.url) || ("https://www.tradingview.com/symbols/" +
-      encodeURIComponent(sym.replace(":","-")) + "/");
-    link.title = "Open « " + sym + " » on TradingView";
+    const chart=window.TradeItYahooChart?.config(sym,pane?.cls);
+    link.hidden=!chart;
+    if(chart)link.href=chart.link;else link.removeAttribute("href");
+    link.title=chart?.approximate?"Yahoo Finance chart · venue may differ":"Open "+sym+" chart on Yahoo Finance";
   }
 
   // ── chargement ───────────────────────────────────────────────
@@ -202,7 +203,7 @@
     // Invalidate even when the next selection is cached or empty. Otherwise a
     // delayed response can overwrite the cached instrument and poison its link.
     if(next!==sym){ ++seq; sym=next; pending=null; data=null; }
-    if(!next){content.replaceChildren();link.removeAttribute("href");return;}
+    if(!next){content.replaceChildren();link.hidden=true;link.removeAttribute("href");return;}
     const hit = cache.get(next);
     if (hit && Date.now() - hit.t < TTL) {
       data = hit.data;

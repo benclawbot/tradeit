@@ -24,21 +24,20 @@ test('spot pairs beat unverified stocks and retain exact venue and quote on impo
  assert.equal(w.TD.isCrypto('EURUSD'),false);
  assert.equal(w.TD.isCrypto('NYSE:ETHBTC'),false);
 });
-test('weekly and monthly benchmarks translate to provider dialect and qualified widget interval',async()=>{
+test('weekly and monthly benchmarks translate to provider dialect and preserves the native crypto venue',async()=>{
  const w=env('data','stock-widget');
  const requests=[];
  const price=(symbol,interval)=>({ok:true,symbol,interval,bars:[{t:1728340000,c:1}]});
  w.fetch=async path=>{const u=new URL(path,'https://app.invalid');requests.push(u);return Response.json(price(u.pathname.split('/').at(-1),u.searchParams.get('interval')))};
  w.TradeItForex={candles:async(s,i)=>price(s,i)};
  w.TradeItBrowserMarket={crypto:async(s,i)=>price(s.split(':').at(-1),i)};
- for(const [other,coin,word] of [['1wk','1w','W'],['1mo','1M','M']]){
+ for(const [other,coin] of [['1wk','1w'],['1mo','1M']]){
    assert.equal((await w.TD.loadCandles('SPY','etf',coin)).meta.interval,other);
    assert.equal((await w.TD.loadCandles('ETHBTC','crypto',other)).meta.interval,coin);
    assert.equal((await w.TD.loadCandles('EURCHF=X','forex',coin)).meta.interval,other);
    const qualified=(await w.TD.loadCandles('COINBASE:BTCGBP','crypto',other)).meta;
    assert.equal(qualified.symbol,'COINBASE:BTCGBP');assert.equal(qualified.interval,coin);
-   const cfg=w.TradeItStockWidget.config('KRAKEN:BTCEUR',coin,false);
-   assert.equal(JSON.parse(decodeURIComponent(new URL(cfg.embed).hash.slice(1))).interval,word);
+
  }
  assert.deepEqual(requests.map(u=>u.searchParams.get('interval')),['1wk','1w','1mo','1M']);
 });
@@ -67,7 +66,7 @@ test('provider time, precision and compact quote presentation never infer real-t
  assert.match(f.quoteDetails({source:'coinbase',t:null}),/time unknown/);
 });
 test('A → slow B → cached A cannot overwrite details or link; expired same-symbol cache refreshes',async()=>{
- const w=env('chart-feed-controller','data'),els=new Map();
+ const w=env('chart-feed-controller','data','stock-widget'),els=new Map();
  const get=id=>{if(!els.has(id))els.set(id,{addEventListener(){},classList:{toggle(){}},style:{setProperty(){}},removeAttribute(){},replaceChildren(){}});return els.get(id)};
  let tick=1e6,delayed,apple=0;
  w.document={getElementById:get};w.matchMedia=()=>({matches:false});
@@ -79,7 +78,7 @@ test('A → slow B → cached A cannot overwrite details or link; expired same-s
  vm.runInContext(src('symbol-info'),w);
  const choose=s=>{w.TD.state.panes.A.sym=s;return w.TDINFO.update()};
  await choose('AAPL');const slow=choose('MSFT');await choose('AAPL');delayed();await slow;
- assert.match(get('wi-link').href,/NASDAQ-AAPL/);assert.doesNotMatch(get('wi-content').innerHTML,/MSFT|Market open|Market closed/);
+ assert.equal(get('wi-link').href,'https://finance.yahoo.com/quote/AAPL/chart/');assert.doesNotMatch(get('wi-content').innerHTML,/MSFT|Market open|Market closed/);
  assert.equal(apple,1);tick+=360000;await choose('AAPL');assert.equal(apple,2);
  assert.match(get('wi-content').innerHTML,/fixture · 2024-01-01 00:00 UTC/);
 });

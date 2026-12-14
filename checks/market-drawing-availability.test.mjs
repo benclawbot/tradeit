@@ -47,7 +47,7 @@ test("drawing actions follow the focused native pane and cannot affect a hidden 
     assert.equal(active.A.selId,"hidden");
   };
   d.renderMenuState();assertBlocked();
-  assert.match(menuRefs.help.textContent,/TradingView.*aren’t saved/);
+  assert.match(menuRefs.help.textContent,/Yahoo Finance.*aren’t saved/);
   d.focus("B");
   assert(!menuRefs.cols.classes.has("hidden"));
   assert(!menuRefs.actions.classes.has("hidden"));
