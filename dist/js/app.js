@@ -1831,7 +1831,46 @@
         }catch(err){status.textContent=err.message||"Could not load this file.";}
         finally{add.disabled=false;}
       };
-      local.append(summary,settings,form);box.append(text,brief,bar,local);
+      local.append(summary);
+      if(window.TradeItEuronextLocal?.supports(exact,p.interval)){
+        const eu=document.createElement("form"), how=document.createElement("p"), rights=document.createElement("p");
+        const download=document.createElement("a");download.href="https://marketdata.euronext.com/data-reporting-service/trades-file/download/EQUITIES/SINCE_PREVIOUS_TRADING_DAY/PAR";
+        download.target="_blank";download.rel="noopener noreferrer";
+        download.textContent="1. Download the Euronext Paris ZIP";
+        how.textContent="Free delayed LVMH order-book trades for recent sessions. Load the ZIP as-is; TradeIt builds the 1H and 4H candles on this device.";
+        const tradeFile=document.createElement("input");tradeFile.type="file";tradeFile.required=true;tradeFile.accept=".zip,.csv,application/zip,text/csv";
+        const parse=document.createElement("button");parse.type="submit";parse.textContent="3. Build LVMH candles";
+        const result=document.createElement("span");result.setAttribute("role","status");
+        rights.textContent="Source: Euronext Paris. Delayed data, not a live quote.";
+        eu.append(how,download,field("2. Choose the downloaded ZIP or CSV",tradeFile),parse,result,rights);
+        eu.onsubmit=async e=>{
+          e.preventDefault();
+          const upload=tradeFile.files?.[0],selected=p.interval;
+          if(!upload||!window.TradeItEuronextLocal.supports(exact,selected))return;
+          parse.disabled=true;result.textContent="Reading trade records on this device…";
+          let worker,timer;
+          try{
+            const parsed=await new Promise((resolve,reject)=>{
+              worker=new Worker("js/euronext-local.js?build=paris27");
+              timer=setTimeout(()=>reject(Error("This file took too long. Try the current session instead.")),35000);
+              worker.onmessage=({data})=>data?.ok?resolve(data):reject(Error(data?.error||"Couldn’t read the exchange file."));
+              worker.onerror=()=>reject(Error("The exchange file reader could not start."));
+              worker.postMessage({file:upload,sym:exact,interval:selected});
+            });
+            if(p.sym!==exact||p.interval!==selected||p.fallback!==box)return;
+            if(!window.TradeItLocalHistory.remember(exact,selected,parsed.series[selected],true))throw Error("Couldn’t save chart history on this device.");
+            const other=selected==="4h"?"1h":"4h";
+            window.TradeItLocalHistory.remember(exact,other,parsed.series[other],true);
+            loadPane(id);
+          }catch(err){result.textContent=err.message||"Could not import the exchange file.";}
+          finally{clearTimeout(timer);worker?.terminate();parse.disabled=false;}
+        };
+        local.append(eu);
+        // Keep the right timeframe available while separating daily-only tools.
+        summary.textContent="Load free LVMH intraday data";
+        local.open=true;
+      }else local.append(settings,form);
+      box.append(text,brief,bar,local);
     }else box.append(text,bar);
     p.el.parentElement.append(box);p.fallback=box;return true;
   }

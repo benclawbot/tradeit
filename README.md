@@ -120,3 +120,5 @@ The public relay bounds request budgets and coalesces identical requests. Set a 
 ### Market-feed regression coverage
 
 Tests cover a stock feed outage, labeled saved/CSV history, exact-pair and interval validation for 1H/4H FX, the daily ECB fallback, and ticker-currency asset details with base-currency portfolio totals. The browser test scenarios include recovering a native chart from a local, synthetic CSV and preserving it across reload. Import a daily comma-separated Date, Open, High, Low, Close CSV (Volume optional) under **Add free chart data**. It stays on this device and never represents a live quote.
+
+**LVMH 1H / 4H:** If native history is unavailable for MC.PA, download the latest Paris Equities ZIP from Euronext using the chart’s **Load free LVMH intraday data** panel. Choose that ZIP (or its extracted CSV) on the same device. TradeIt matches FR0000121014, XPAR, EUR and central-order-book trades, then builds UTC candles locally. Its coverage is only the trades in the file, not a continuous feed or long-term intraday history. No exchange trades are uploaded, bundled or relayed by TradeIt.

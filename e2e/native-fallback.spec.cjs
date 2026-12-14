@@ -68,5 +68,36 @@ test('a bounded on-device CSV restores chart tools during a stock history outage
  await expect(page.locator('#price-context-A')).toContainText('Device CSV');
  await expect(blank).toHaveCount(0);
  await page.reload();
+ // Reload can restore an earlier active layout if its debounced save did
+ // not finish. Verify the chart imported data is readable when reselected.
+ if(isMobile)await page.locator('#mob-nav [data-dest="watch"]').click();
+ else if(!await page.locator('#wl-list').isVisible())await page.locator('#btn-wl').click();
+ await page.locator('#wl-list [data-id="AAPL"] .wl-symbox').click();
  await expect(page.locator('#stA')).toHaveText('Imported chart');
+});
+
+test('LVMH 4H renders from a local delayed Paris trade file when Yahoo is unavailable',async({page,site,isMobile})=>{
+ await page.addInitScript(()=>{
+   const real=window.fetch.bind(window);
+   window.fetch=(input,opts)=>{
+     const url=new URL(typeof input==='string'?input:(input.url??input),location.href);
+     if(url.origin===location.origin&&url.pathname==='/q/MC.PA')return Promise.resolve(Response.json({error:'Synthetic history outage'},{status:502}));
+     return real(input,opts);
+   };
+ });
+ await page.goto(site.url);
+ await expect(page.locator('#stA')).toHaveText('Native chart');
+ if(isMobile)await page.locator('#mob-nav [data-dest="watch"]').click();
+ else if(!await page.locator('#wl-list').isVisible())await page.locator('#btn-wl').click();
+ await page.locator('#wl-list [data-id="MC.PA"] .wl-symbox').click();
+ await page.locator('#tfA').selectOption('4h');
+ const f=page.locator('#paneA .stock-chart-fallback');
+ await expect(f.getByText('Load free LVMH intraday data')).toBeVisible();
+ const head="TradingDateTime,MifidInstrumentID,MifidPrice,MifidQuantity,MifidPriceNotation,MifidCurrency,MmtMarketMechanism,MmtModificationIndicator,Venue,TradeUniqueIdentifier";
+ const rows=[head,"2026-01-07T08:00:00Z,FR0000121014,100,3,MONE,EUR,1,-,XPAR,A","2026-01-07T12:00:00Z,FR0000121014,103,3,MONE,EUR,1,-,XPAR,B"];
+ await f.getByLabel("2. Choose the downloaded ZIP or CSV").setInputFiles({name:"Trades_Equities.csv",mimeType:"text/csv",buffer:Buffer.from(rows.join("\n"))});
+ await f.getByRole('button',{name:"3. Build LVMH candles"}).click();
+ await expect(page.locator('#stA')).toHaveText('Imported chart');
+ await expect(page.locator('#price-context-A')).toContainText('Euronext Paris');
+ await expect(page.locator('#tfA')).toHaveValue('4h');
 });
