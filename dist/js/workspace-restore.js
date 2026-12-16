@@ -42,6 +42,30 @@ function parse(text){if(typeof text!=='string'||text.length>MAX_BYTES||new TextE
  return b}
 function missing(a,b){if(!obj(a)||!obj(b))return a;const out={...a};for(const [k,v] of Object.entries(b))out[k]=Object.hasOwn(a,k)?missing(a[k],v):v;return out}
 function mergeDraw(a,b){const seen=new Set(a.map(x=>x.id));return [...a,...b.filter(d=>!seen.has(d.id)&&(seen.add(d.id),true))]}
+// A portable drawing is JSON. Object key order does not matter; point order does.
+function identical(a,b){
+ if(a===b)return true;
+ if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>identical(v,b[i]));
+ if(!obj(a)||!obj(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&identical(a[k],b[k]));
+}
+function compareLocal(stats,symbol,existing,source){
+ if(!existing.length)return;
+ const local=new Map(existing.map(d=>[d.id,d])),changed=new Set();
+ for(const d of source){
+   const prior=local.get(d.id);
+   if(prior&&!changed.has(d.id)&&!identical(prior,d))changed.add(d.id);
+ }
+ if(changed.size){stats.drawingConflicts+=changed.size;stats.affected.add(symbol);}
+}
+function conflictSummary(stats){
+ const {drawingConflicts:d,noteConflicts:n,affected}=stats;
+ if(!affected.length)return '';
+ const what=[d&&(d+' drawing'+(d===1?'':'s')),n&&(n+' note'+(n===1?'':'s'))].filter(Boolean).join(' and ');
+ const symbols=affected.length<=8?affected.join(', '):affected.length+' symbols (listed below)';
+ return 'Different in backup: '+what+' for '+symbols+'. Keeping the local versions. ';
+}
 // Export and selective transfer go through the *same* parser as Restore.
 // Compact JSON avoids rejecting a list merely because it was pretty-printed.
 function encode(doc){
@@ -49,7 +73,7 @@ function encode(doc){
 }
 
 function plan(b,stored,localWatch,options={}){
- const changes=[],stats={lists:0,drawings:0,settings:0,skipped:0,drafts:Object.keys(b.unsavedDrafts||{}).length};
+ const changes=[],stats={lists:0,drawings:0,settings:0,skipped:0,drawingConflicts:0,noteConflicts:0,affected:new Set(),drafts:Object.keys(b.unsavedDrafts||{}).length};
  const files=options.useDrafts?{...b.files,...b.unsavedDrafts}:b.files;
  const legacy=legacyMarkers(files);
  for(const [file,source] of Object.entries(files)){
@@ -82,12 +106,19 @@ function plan(b,stored,localWatch,options={}){
        after={...(before||{}),lists:li,listNames:ns,grouping:gs,active,symbols:li[0],updated:new Date().toISOString()};
    }else if(file.startsWith('drawings/')){
      if(Array.isArray(source)){
-       after=mergeDraw(Array.isArray(before)?before:[],source);
+       const existing=Array.isArray(before)?before:[];
+       compareLocal(stats,file.slice('drawings/'.length,file.lastIndexOf('__')),existing,source);
+       after=mergeDraw(existing,source);
        stats.drawings+=after.length-(before?.length||0);
      }else{
        const dest=before||{symbol:source.symbol,notes:'',tf:{}},tf={...dest.tf};
        const existing=Object.values(tf).flat(), ids=new Set(existing.map(d=>d.id));
-       const incoming=Object.values(source.tf).flat().filter(d=>!ids.has(d.id)&&(ids.add(d.id),true));
+       const imported=Object.values(source.tf).flat();
+       compareLocal(stats,source.symbol,existing,imported);
+       if(dest.notes&&typeof source.notes==='string'&&dest.notes!==source.notes){
+         stats.noteConflicts++;stats.affected.add(source.symbol);
+       }
+       const incoming=imported.filter(d=>!ids.has(d.id)&&(ids.add(d.id),true));
        if(incoming.length){stats.drawings+=incoming.length;tf['*']=mergeDraw(mergeDraw([],existing),incoming)}
        // Don't rewrite a thousand empty files left by previous versions.
        // Keep a tombstone when it masks drawings in a legacy timeframe file.
@@ -104,6 +135,7 @@ function plan(b,stored,localWatch,options={}){
      changes.push({file,before,after});
    }else stats.skipped++;
  }
+ stats.affected=[...stats.affected].sort();
  return {changes,stats}
 }
 
@@ -154,10 +186,16 @@ function bind({backup,apply,current,done}){
          $('restore-layout-choice').hidden=!((draft.checked&&b.unsavedDrafts?.['layout.json'])||b.files['layout.json'])||!dest.files['layout.json'];
          $('restore-watch-choice').hidden=!a.watchName||!dest.files['watchlist.json'];
          $('restore-watch-name').textContent=a.watchName||'';
+         const details=$('restore-conflicts');
+         if(details){
+           details.open=false;details.hidden=a.affected.length<=8;
+           $('restore-symbols').textContent=details.hidden?'':a.affected.join(', ');
+         }
          summary.textContent=label+': '+a.lists+' new watchlists, '+a.drawings+' additional drawings, '+a.settings+' settings/layout updates. '+
            (a.layoutReplaced?'The current chart layout will be replaced. ':'')+
            (a.drafts?(draft.checked?'Using drafts in place of saved files for this preview. ':a.drafts+' unsaved draft files will be skipped. '):'')+
-           (p.changes.length?p.changes.length+' files will change. Existing lists and drawing IDs stay intact. The app will reload.':'Nothing new to restore.');
+           conflictSummary(a)+
+           (p.changes.length?p.changes.length+' files will change. Existing lists and drawing IDs stay intact. The app will reload.':a.affected.length?'No files will change.':'Nothing new to restore.');
          button.disabled=!p.changes.length;box.hidden=false;status.textContent='';
        }catch(e){proposed=null;button.disabled=true;status.textContent=e.message||'Could not preview this backup.';}
      };

@@ -22,3 +22,33 @@ test('changed preimage aborts entire batch; quota rolls back prior writes',async
  const {store,storage,m}=fixture();await store.write('prefs.json',{params:{theme:true}});let steps=[{file:'watchlist.json',before:null,after:wl('AAPL')},{file:'prefs.json',before:{},after:{params:{}}}];await assert.rejects(store.applyRestore(steps),e=>e.code==='WORKSPACE_CONFLICT');assert.equal(await store.read('watchlist.json'),null);
  steps[1].before={params:{theme:true}};const original=storage.setItem;storage.setItem=(k,v)=>{if(k.endsWith('prefs.json'))throw Error('quota');original(k,v)};await assert.rejects(store.applyRestore(steps),/quota/);assert.equal(m.has('tradeit.workspace.v2:watchlist.json'),false);
 });
+
+test('same ID with edited points and changed notes are visible, not overwritten; identical backup is quiet',async()=>{
+ const {w,api,store}=fixture();
+ const item={...drawing('one'),styles:{color:'red',line:{width:2,style:'solid'}}};
+ const path='drawings/MSFT.json', original={symbol:'MSFT',notes:'local memo',tf:{'1d':[item]}};
+ await store.write(path,original);
+ const local=await store.backup(),reordered={...item,styles:{line:{style:'solid',width:2},color:'red'}};
+ const same=doc({[path]:{...original,tf:{'1d':[reordered]}}});
+ const els=new Map();w.document={getElementById:k=>{if(!els.has(k))els.set(k,{addEventListener(){}});return els.get(k)}};
+ const view=api.bind({backup:()=>store.backup(),apply:()=>assert.fail(),current:()=>null,done:()=>assert.fail()});
+ const draft={...original,notes:'changed',tf:{'*':[{...item,points:[{timestamp:2,value:8}]}]}};
+ await view.preview({...same,unsavedDrafts:{[path]:draft}});
+ assert.match(els.get('restore-summary').textContent,/Nothing new to restore/);
+ const choose=els.get('restore-draft');choose.checked=true;choose.onchange();
+ assert.match(els.get('restore-summary').textContent,/1 drawing and 1 note for MSFT. Keeping the local versions. No files will change/);
+ assert.equal(els.get('restore-apply').disabled,true);
+ choose.checked=false;choose.onchange();assert.doesNotMatch(els.get('restore-summary').textContent,/Different in backup/);
+ assert.deepEqual((await store.backup()).files,local.files);
+});
+test('mixed legacy, cross-timeframe and new drawings keep local values and list only differing symbols',()=>{
+ const {api}=fixture(),d=drawing('one'),diff={...d,visible:false};
+ const file=(symbol,tf,notes='')=>({symbol,tf,notes});
+ const old=doc({'drawings/AAPL__1d.json':[d],'drawings/USDCHF.json':file('USDCHF',{'1d':[d]},'old'),'drawings/TSLA.json':file('TSLA',{},'kept')});
+ const incoming=doc({'drawings/AAPL__1d.json':[diff,drawing('two')],'drawings/USDCHF.json':file('USDCHF',{'1d':[diff],'*':[diff,drawing('two')]},'changed'),'drawings/TSLA.json':file('TSLA',{},'kept')});
+ const p=api.plan(api.parse(JSON.stringify(incoming)),old);
+ assert.equal(p.stats.drawingConflicts,2);assert.equal(p.stats.noteConflicts,1);assert.equal(p.stats.drawings,2);
+ assert.deepEqual([...p.stats.affected],['AAPL','USDCHF']);
+ assert.equal(p.changes[0].after[0].visible,true);
+ assert.equal(p.changes[1].after.notes,'old');assert.equal(p.changes[1].after.tf['*'][0].visible,true);
+});

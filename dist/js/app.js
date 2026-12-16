@@ -1851,7 +1851,7 @@
           let worker,timer;
           try{
             const parsed=await new Promise((resolve,reject)=>{
-              worker=new Worker("js/euronext-local.js?build=paris27");
+              worker=new Worker("js/euronext-local.js?build=merge28");
               timer=setTimeout(()=>reject(Error("This file took too long. Try the current session instead.")),35000);
               worker.onmessage=({data})=>data?.ok?resolve(data):reject(Error(data?.error||"Couldn’t read the exchange file."));
               worker.onerror=()=>reject(Error("The exchange file reader could not start."));
