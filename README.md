@@ -1,4 +1,4 @@
-![TradeIt: a mobile-first market charting workspace](docs/tradeit-banner.webp)
+![TradeIt: a mobile-first market charting workspace](assets/project-house-research-hero.webp)
 
 # TradeIt
 
